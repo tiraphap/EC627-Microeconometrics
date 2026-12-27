@@ -1,19 +1,20 @@
-* MIT License
-* Copyright (c) 2026 Piyawong Punjatewakupt and Tiraphap Fakthong
-* See LICENSE file for full license text.
+* EC627 Microeconometrics, Chapter 8: Difference in Differences (DID)
+* Data file: Chap 8 autor-jole-2003-edited.dta
+* Community-contributed command used in this file:
+*   outreg2
+* Install once by removing the asterisk:
+* ssc install outreg2
 
 cap log close
 
 clear all
 
-// global d1 = "\Users\Monabek\Desktop\BS" 
-global d1 = "/Users/Monabek/Library/CloudStorage/GoogleDrive-piyawong@econ.tu.ac.th/My Drive/Classroom/DID Lecture" 
-
 *Part1
-cd "$d1/"
+* Set the working directory to the folder that holds the data file,
+* for example with the menu File > Change working directory.
 
 *1.1
-use autor-jole-2003-edited.dta, clear
+use "Chap 8 autor-jole-2003-edited.dta", clear
 
 *1.2 
 sort state year
@@ -27,7 +28,7 @@ predict ehat, resid
 
 *1.4
 // Create a variable "a" which is equal to the value of the residual in 1979 
-bysort state: g a = ehat[1]
+bysort state (year): g a = ehat[1]
 // Generate lrelativeg
 g lrelativeg = ehat - a
 // we will not use a and residual anymore
@@ -57,7 +58,7 @@ lab(2 "States recognizing an" "exception to" "employment at will")))
 
 *Part2
 *2.1
-use "autor-jole-2003-edited.dta", clear
+use "Chap 8 autor-jole-2003-edited.dta", clear
 
 *2.2
 // lstateths is ready.
@@ -143,7 +144,7 @@ addtext(State and year dummies, Yes, State x time trends, Yes)
 est tab col_* , keep(mico mppa mgfa) star(0.1 0.05 0.01) stat(r2)
 
 *2.4
-/* Difference-in-differneces identifies average treatement effects under the
+/* Difference-in-differences identifies average treatment effects under the
 assumption of common trends, i.e., in the absence of any changes to employment-
 at-will policy, trends in temporary employment at the state level would have 
 been the same in states we observe adopting exceptions to employment-at-will
@@ -153,8 +154,10 @@ By including state-level trends, we are allowing trends to vary by state
 exceptions to employment-at-will, including the state-level trends will change
 our estimated impacts of these policy changes. 
 
-The results indicate that the DD model is robust when estimating the impact
-of implied contract exceptions, but not for the other two exceptions. 
+The results indicate that the coefficient on implied contract exceptions is
+positive in every specification and statistically significant when state trends
+are included. The coefficients on the other two exceptions are not
+statistically significant in any specification.
 */
 
 *Part3

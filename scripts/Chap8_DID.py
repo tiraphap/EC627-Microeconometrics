@@ -1,806 +1,758 @@
 # MIT License
 # Copyright (c) 2026 Tiraphap Fakthong
 # See LICENSE file for full license text.
-"""
-=============================================================================
-EC627 Microeconometrics - Chapter 8
-Difference-in-Differences
-=============================================================================
-Instructor: Asst. Prof. Dr. Tiraphap Fakthong
-Thammasat University
 
-Dataset: Chap8_autor.xlsx (Autor, 2003, JOLE)
-This script replicates "Chap 8 DID_2024.do" in Python.
-Designed to run on Google Colab.
-
-Required packages:
-    pip install pandas numpy statsmodels scipy matplotlib linearmodels openpyxl
-
-=============================================================================
-OVERVIEW OF KEY TOPICS COVERED IN THIS SCRIPT
-=============================================================================
-
-This script implements a Difference-in-Differences (DID) analysis replicating
-the seminal paper by David Autor (2003), "Outsourcing at Will: The Contribution
-of Unjust Dismissal Doctrine to the Growth of Employment Outsourcing," published
-in the Journal of Labor Economics (JOLE).
-
-Topics and methods covered:
-
-1. DIFFERENCE-IN-DIFFERENCES (DID) AS A CAUSAL INFERENCE METHOD
-   - DID compares the change in outcomes over time between a treated group and
-     a control group. The key insight is that by differencing twice (across
-     groups AND across time), we remove both time-invariant group differences
-     and common time shocks, isolating the causal effect of the treatment.
-   - The fundamental equation is:
-         DID = (Y_treated,post - Y_treated,pre) - (Y_control,post - Y_control,pre)
-   - In a regression framework with panel data, this becomes a two-way fixed
-     effects model: Y_it = alpha_i + gamma_t + delta * D_it + epsilon_it
-     where alpha_i are unit (state) fixed effects, gamma_t are time (year)
-     fixed effects, and D_it is the treatment indicator.
-
-2. THE PARALLEL TRENDS ASSUMPTION
-   - DID is only valid if, in the absence of treatment, the treated and control
-     groups would have followed parallel trends over time. This is fundamentally
-     untestable (we never observe the counterfactual), but we can check whether
-     pre-treatment trends were parallel as suggestive evidence.
-   - If the assumption fails, the DID estimate captures both the treatment effect
-     AND differential trends, leading to biased estimates.
-
-3. THE AUTOR (2003) APPLICATION
-   - Context: U.S. states adopted "employment-at-will" exceptions at different
-     times between the 1970s and 1990s. These exceptions made it harder for
-     employers to fire workers at will, increasing the cost of direct employment.
-   - Hypothesis: If firing costs increase, firms substitute toward temporary
-     help services (THS) to maintain labor flexibility.
-   - Outcome variable: Log of state-level THS employment (lstateths).
-   - Treatment: Staggered adoption of exceptions across states over time.
-   - Three types of exceptions (treatment variables):
-       (a) Implied Contract (mico): Courts rule that employer handbooks or verbal
-           promises create an implied contract, limiting the right to fire.
-           This is the MOST COMMON and STRONGEST exception.
-       (b) Public Policy (mppa): Courts rule that employees cannot be fired for
-           reasons that violate public policy (e.g., refusing to commit a crime,
-           filing a workers' comp claim, whistleblowing).
-       (c) Good Faith (mgfa): Courts rule that employers must act in good faith
-           and cannot fire to avoid paying earned benefits. This is the RAREST
-           and most controversial exception.
-
-4. TWO-WAY FIXED EFFECTS (TWFE) REGRESSION
-   - State fixed effects (alpha_i) absorb all time-invariant state
-     characteristics: geography, culture, industrial composition, etc.
-   - Year fixed effects (gamma_t) absorb all nationwide shocks common to all
-     states: recessions, federal policy changes, national THS trends, etc.
-   - The treatment coefficient (delta) is identified from WITHIN-state variation
-     in the timing of exception adoption, compared to other states.
-
-5. STATE-SPECIFIC TIME TRENDS
-   - Adding state-specific linear time trends (state_i * t) allows each state
-     to have its own trajectory over time. This tests whether results are robust
-     to differential pre-existing trends across states.
-   - If the DID coefficient is similar with and without state trends, we gain
-     confidence that the parallel trends assumption holds.
-   - If the coefficient changes dramatically, it suggests confounding trends
-     were biasing the baseline estimate.
-
-6. CLUSTERED STANDARD ERRORS
-   - Following Bertrand, Duflo, and Mullainathan (2004, QJE), "How Much Should
-     We Trust Differences-in-Differences Estimates?", standard errors are
-     clustered at the state level.
-   - Clustering accounts for: (a) serial correlation within states over time,
-     and (b) heteroskedasticity across states.
-   - Without clustering, standard errors are typically too small, leading to
-     over-rejection of the null hypothesis (false positives).
-
-7. INTERPRETING LOG-LINEAR DID COEFFICIENTS
-   - Since the dependent variable is log(THS employment), the DID coefficient
-     approximates a percentage change: a coefficient of 0.10 means the exception
-     increased THS employment by roughly 10%.
-   - More precisely, the percentage change is (exp(beta) - 1) * 100, but for
-     small beta, beta * 100 is a good approximation.
-
-8. DESCRIPTIVE ANALYSIS
-   - Partial regression is used to remove the effect of total employment on THS
-     employment, isolating relative THS growth net of state economic conditions.
-   - This produces a "residualized" measure of THS growth that is plotted
-     alongside the number of states adopting exceptions over time.
-=============================================================================
-"""
-
-# ============================================================
-# SETUP
-# ============================================================
-# --------------------------------------------------------------------------
-# We import the standard scientific Python stack:
-#   - pandas: for data manipulation (DataFrames, similar to Stata's dataset)
-#   - numpy: for numerical operations (arrays, math functions)
-#   - matplotlib: for plotting (similar to Stata's -graph- commands)
-#   - scipy.stats: for statistical distributions and tests
-#   - statsmodels: for econometric models (OLS, clustered SEs, etc.)
-#     * statsmodels.api (sm): provides OLS, add_constant, etc.
-#     * statsmodels.formula.api (smf): provides R-style formula interface
+# %% [markdown]
+# # บทที่ 8 ผลต่างของผลต่าง (Chapter 8: Difference in Differences (DID))
 #
-# np.set_printoptions(precision=4) limits decimal places in numpy output.
-# pd.set_option('display.max_columns', 15) ensures pandas displays enough
-# columns without truncation when printing DataFrames.
-# --------------------------------------------------------------------------
-# Auto-install packages for Colab compatibility
-import subprocess, sys, os
-for _pkg in ['linearmodels', 'openpyxl']:
-    try:
-        __import__(_pkg)
-    except ImportError:
-        subprocess.check_call([sys.executable, '-m', 'pip', 'install', _pkg, '-q'])
+# **EC627 เศรษฐมิติจุลภาค (Microeconometrics)** · รศ.ดร.ถิรภาพ ฟักทอง · คณะเศรษฐศาสตร์ มหาวิทยาลัยธรรมศาสตร์
+#
+# [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/tiraphap/EC627-Microeconometrics/blob/master/scripts/Chap8_DID.ipynb)
 
-import pandas as pd
-import numpy as np
+# %% [markdown]
+# ## วัตถุประสงค์ของบท
+#
+# บทนี้ศึกษาวิธีผลต่างของผลต่าง (Difference in Differences: DID) ซึ่งใช้ประเมินผลของนโยบาย เมื่อมีข้อมูลของหน่วยที่ได้รับนโยบายและหน่วยที่ไม่ได้รับนโยบาย ทั้งก่อนและหลังการเริ่มใช้นโยบาย เมื่อศึกษาจบบทแล้ว นักศึกษาสามารถดำเนินการได้ดังต่อไปนี้
+#
+# ประการที่หนึ่งคือ อธิบายกรอบผลลัพธ์ศักยภาพ (potential outcomes) และข้อสมมติแนวโน้มร่วม (common trends assumption) ซึ่งเป็นเงื่อนไขสำคัญของการตีความค่าประมาณ DID เป็นผลเชิงสาเหตุ ประการที่สองคือ คำนวณค่าประมาณ DID จากค่าเฉลี่ย 4 ค่า และแสดงได้ว่าค่านั้นเท่ากับสัมประสิทธิ์จากสมการถดถอย ประการที่สามคือ ประมาณแบบจำลองที่มีหลายรัฐและหลายปี โดยควบคุมผลคงที่ (fixed effects) ของรัฐ ผลคงที่ของปี และแนวโน้มเวลาเฉพาะรัฐ พร้อมทั้งใช้ standard error ที่จัดกลุ่ม (cluster) ตามรัฐ ประการที่สี่คือ ตีความขนาด นัยสำคัญทางสถิติ และข้อจำกัดของค่าประมาณ โดยใช้ผลการศึกษาของ Autor (2003) เป็นกรณีตัวอย่าง
+
+# %% [markdown]
+# ## ข้อมูลและแหล่งอ้างอิงหลัก
+#
+# ข้อมูลของบทนี้มาจากงานศึกษาของ Autor (2003) เรื่องกฎหมายการเลิกจ้างกับการจ้างงานในธุรกิจบริการแรงงานชั่วคราว (temporary help services: THS) ในสหรัฐอเมริกา ธุรกิจ THS จ้างแรงงานไว้เอง แล้วส่งไปทำงานในสถานประกอบการที่เป็นลูกค้า งานศึกษานี้ประเมินว่า การจ้างงานในธุรกิจดังกล่าวเปลี่ยนแปลงไปอย่างไร เมื่อรัฐยอมรับข้อยกเว้นต่อหลักการจ้างงานที่เลิกจ้างได้ตามความประสงค์ (employment at will) ข้อมูลอยู่ในไฟล์ `Chap8_autor.xlsx` หน่วยสังเกตคือรัฐในแต่ละปี ครอบคลุม 50 รัฐ ระหว่างปี 1979 ถึง 1995 รวม 850 ค่าสังเกต และเป็นข้อมูล panel แบบสมดุล (balanced panel) กล่าวคือ ทุกรัฐมีข้อมูลครบทั้ง 17 ปี
+#
+# หลัก employment at will อนุญาตให้นายจ้างเลิกจ้างได้โดยไม่ต้องแสดงเหตุผล ต่อมาหลายรัฐยอมรับข้อยกเว้นต่อหลักการนี้ในเวลาที่แตกต่างกัน ข้อยกเว้นที่ศึกษามี 3 ประเภท ประเภทที่ 1 คือ สัญญาโดยปริยาย (implied contract) เช่น หากคู่มือพนักงานระบุเงื่อนไขของการเลิกจ้างไว้ คู่มือนั้นมีผลเทียบเท่าสัญญาที่บังคับได้ตามกฎหมาย ประเภทที่ 2 คือ นโยบายสาธารณะ (public policy) ซึ่งห้ามนายจ้างเลิกจ้างลูกจ้างที่ปฏิบัติตามกฎหมาย ประเภทที่ 3 คือ หลักสุจริต (good faith) ซึ่งห้ามเลิกจ้างโดยมีเจตนาตัดสิทธิประโยชน์ที่ลูกจ้างพึงได้รับ เช่น บำนาญ
+#
+# | ตัวแปร | ความหมาย | ประเภท |
+# | --- | --- | --- |
+# | `state` | รหัสรัฐตามการสำรวจ Current Population Survey (CPS) | ตัวระบุหน่วย |
+# | `year` | ปี ค.ศ. 2 หลัก ตั้งแต่ 79 ถึง 95 | ตัวระบุเวลา |
+# | `lstateths` | log ของจำนวนการจ้างงานในธุรกิจ THS ของรัฐ | ต่อเนื่อง (ตัวแปรตาม) |
+# | `lnemp` | log ของการจ้างงานรวมของรัฐ | ต่อเนื่อง |
+# | `mico` | รัฐยอมรับข้อยกเว้น implied contract ในปีนั้น | 0 หรือ 1 |
+# | `mppa` | รัฐยอมรับข้อยกเว้น public policy ในปีนั้น | 0 หรือ 1 |
+# | `mgfa` | รัฐยอมรับข้อยกเว้น good faith ในปีนั้น | 0 หรือ 1 |
+# | `hsg`, `smc`, `clp` | สัดส่วนแรงงานที่จบมัธยมศึกษาตอนปลาย เคยเรียนระดับวิทยาลัย และจบระดับวิทยาลัยขึ้นไป | ต่อเนื่อง |
+# | `fem`, `married`, `marfem` | สัดส่วนแรงงานหญิง แรงงานที่สมรส และแรงงานหญิงที่สมรส | ต่อเนื่อง |
+# | `black`, `other` | สัดส่วนแรงงานผิวดำ และแรงงานเชื้อชาติอื่นที่มิใช่ผิวขาว | ต่อเนื่อง |
+# | `a1624`, `a55up` | สัดส่วนแรงงานอายุ 16 ถึง 24 ปี และอายุมากกว่า 54 ปี | ต่อเนื่อง |
+#
+# เนื้อหาเชิงทฤษฎีของบทครอบคลุมแนวคิดและข้อสมมติของวิธี DID แบบจำลองที่มีหลายกลุ่มและหลายช่วงเวลา และแบบจำลองที่มีตัวแปรควบคุม โดยอ้างอิงหนังสือของ Angrist และ Pischke (2009) รวมทั้งหนังสือของ Imbens และ Rubin (2015) ส่วนการประยุกต์ใช้อ้างอิง Autor (2003)
+
+# %% [markdown]
+# ## ขอบเขตของ notebook
+#
+# notebook นี้ครอบคลุมการวิเคราะห์ในสไลด์บรรยาย 4 เรื่อง ได้แก่ DID แบบ 2 กลุ่ม 2 ช่วงเวลา แผนภาพการเติบโตของธุรกิจ THS กับจำนวนรัฐที่ยอมรับข้อยกเว้น แบบจำลอง 8 คอลัมน์ตาม Table 3 ของ Autor (2003) และแบบจำลอง DID ที่มีตัวแปรควบคุม ซึ่งอยู่ในส่วนที่ 5 เพราะใช้ฟังก์ชันจากส่วนที่ 3 ส่วนที่ 4 เพิ่มการประมาณค่าด้วย within transformation ทั้งนี้ สไลด์บรรยายแสดงเฉพาะสมการของส่วนที่ 1 และส่วนที่ 5 ตัวเลขใน 2 ส่วนนี้จึงคำนวณจากข้อมูลของ Autor (2003) เพื่อเป็นตัวอย่าง และไม่มีค่าอ้างอิงในสไลด์
+#
+# แบบจำลอง event study ในหัวข้อ 3.9 ครอบคลุมเฉพาะข้อยกเว้น implied contract วิธีประมาณค่าสำหรับกรณีที่ผลของนโยบายแตกต่างกันระหว่างรัฐที่เริ่มใช้ในปีต่างกันอยู่นอกขอบเขตของ notebook เนื่องจากไม่มีคำสั่งสำเร็จรูปในแพ็กเกจที่ใช้ในบทนี้
+
+# %% [markdown]
+# ## วิธีใช้งานบน Google Colab
+#
+# ให้รันเซลล์ตามลำดับจากบนลงล่าง โดยเลือกคำสั่ง Run all จากเมนู Runtime หรือรันทีละเซลล์ เซลล์ติดตั้งแพ็กเกจตรวจสอบว่ามีแพ็กเกจ `openpyxl` ซึ่งใช้อ่านไฟล์ Excel และ `linearmodels` ซึ่งใช้ในส่วนที่ 4 หรือไม่ แล้วติดตั้งเฉพาะแพ็กเกจที่ยังไม่มี ส่วนไฟล์ข้อมูลจะดาวน์โหลดจาก repository ของวิชาโดยอัตโนมัติ หากการดาวน์โหลดไม่สำเร็จ ให้อัปโหลดไฟล์ `Chap8_autor.xlsx` ผ่านแถบ Files ทางด้านซ้ายของ Colab แล้วรันเซลล์อ่านข้อมูลอีกครั้ง
+
+# %%
+import importlib.util
+import subprocess
+import sys
+
+# ติดตั้งแพ็กเกจที่ Google Colab ยังไม่มีให้ หากมีอยู่แล้วจะข้ามขั้นตอนนี้
+for _pkg in ["openpyxl", "linearmodels"]:
+    if importlib.util.find_spec(_pkg) is None:
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", _pkg])
+
+# %%
+import os
+import urllib.parse
+import urllib.request
+
+DATA_URL = "https://raw.githubusercontent.com/tiraphap/EC627-Microeconometrics/master/data/"
+
+
+def data_path(filename):
+    """คืนที่อยู่ของไฟล์ข้อมูล: ใช้ไฟล์ในเครื่องก่อน หากไม่พบจึงดาวน์โหลดจาก repository ของวิชา"""
+    for candidate in (filename, os.path.join("..", "data", filename), os.path.join("data", filename)):
+        if os.path.exists(candidate) and os.path.getsize(candidate) > 0:
+            return candidate
+    partial = filename + ".part"
+    try:
+        urllib.request.urlretrieve(DATA_URL + urllib.parse.quote(filename), partial)
+        os.replace(partial, filename)
+    except Exception as err:
+        if os.path.exists(partial):
+            os.remove(partial)
+        raise FileNotFoundError(
+            f"Cannot find or download {filename}. Upload the file with the Files panel of Colab, then run this cell again."
+        ) from err
+    return filename
+
+# %%
 import matplotlib.pyplot as plt
-from scipy import stats
+import numpy as np
+import pandas as pd
 import statsmodels.api as sm
+from linearmodels.panel import PanelOLS
+from scipy import stats
 
-np.set_printoptions(precision=4)
-pd.set_option('display.max_columns', 15)
+# อ่านข้อมูล เรียงตามรัฐและปี แล้วเก็บเฉพาะปี 1979 ถึง 1995 เช่นเดียวกับ do-file
+df = pd.read_excel(data_path("Chap8_autor.xlsx"))
+df = df.sort_values(["state", "year"])
+df = df[df["year"].between(79, 95)].reset_index(drop=True)
 
-print("=" * 60)
-print("CHAPTER 8: DIFFERENCE-IN-DIFFERENCES")
-print("=" * 60)
-
-# ============================================================
-# 1. LOAD DATA
-# ============================================================
-# --------------------------------------------------------------------------
-# DATA LOADING AND PREPARATION
-# --------------------------------------------------------------------------
-# We load the Autor (2003) dataset from an Excel file. This dataset is a
-# state-year panel covering all 50 U.S. states plus D.C. over multiple years.
-#
-# Key variables in the dataset:
-#   - state:     Numeric state identifier (FIPS code or similar)
-#   - year:      Year (coded as two digits, e.g., 79 = 1979)
-#   - lstateths: Log of state-level temporary help services (THS) employment.
-#                This is the DEPENDENT VARIABLE in all regressions.
-#   - lnemp:     Log of total state employment. Used as a control to partial
-#                out overall state economic conditions in the descriptive section.
-#   - mico:      Indicator (0/1) = 1 if the state has adopted an implied
-#                contract exception by that year. This is a "treatment" dummy
-#                that turns on in the year of adoption and stays on.
-#   - mppa:      Indicator (0/1) = 1 if the state has adopted a public policy
-#                exception by that year.
-#   - mgfa:      Indicator (0/1) = 1 if the state has adopted a good faith
-#                exception by that year.
-#
-# The staggered adoption design means different states adopt these exceptions
-# at different times, providing variation for identification. This is sometimes
-# called a "generalized DID" or "staggered DID" design.
-#
-# We sort by state and year to ensure proper panel ordering, then restrict the
-# sample to 1979-1995, matching Autor's analysis period.
-# --------------------------------------------------------------------------
-# Try multiple paths (Colab, local scripts/, repo root)
-for _path in ['Chap8_autor.xlsx', '../data/Chap8_autor.xlsx', 'data/Chap8_autor.xlsx']:
-    if os.path.exists(_path):
-        df = pd.read_excel(_path)
-        break
-else:
-    raise FileNotFoundError('Cannot find Chap8_autor.xlsx. Upload it or check data/ folder.')
-
-print(f"\nDataset: Autor (2003, JOLE) - Employment-at-Will Exceptions")
-print(f"Total observations: {len(df)}")
-
-# Check available variables
-needed_vars = ['state', 'year', 'lstateths', 'lnemp', 'mico', 'mppa', 'mgfa']
-avail = [v for v in needed_vars if v in df.columns]
-print(f"Available variables: {avail}")
-
-# Sort and restrict sample
-df = df.sort_values(['state', 'year'])
-df = df[(df['year'] >= 79) & (df['year'] <= 95)].copy()
-print(f"Sample after restricting to 1979-1995: {len(df)}")
-
-print(f"\n--- Summary Statistics ---")
-print(df[['lstateths', 'lnemp', 'mico', 'mppa', 'mgfa']].describe().round(3))
-
-# --------------------------------------------------------------------------
-# INTERPRETATION OF SUMMARY STATISTICS:
-# --------------------------------------------------------------------------
-# Look at the mean of the treatment indicators (mico, mppa, mgfa). Since these
-# are 0/1 dummies, the mean tells you the fraction of state-year observations
-# that are "treated" (i.e., the exception has been adopted). For example, if
-# mean(mico) = 0.40, it means 40% of state-year observations are in states
-# that have adopted the implied contract exception by that year.
-#
-# lstateths: The mean and standard deviation of log THS employment tell you
-# about the distribution of THS across states and years. The variation is what
-# allows us to estimate the DID regression.
-#
-# lnemp: Log total employment varies across states and over time; it will be
-# used to partial out overall economic conditions in the descriptive analysis.
-# --------------------------------------------------------------------------
-
-# ============================================================
-# PART 1: DESCRIPTIVE ANALYSIS
-# ============================================================
-print("\n" + "=" * 60)
-print("PART 1: DESCRIPTIVE ANALYSIS")
-print("=" * 60)
-
-# --------------------------------------------------------------------------
-# DESCRIPTIVE ANALYSIS: PARTIAL REGRESSION AND RELATIVE GROWTH
-# --------------------------------------------------------------------------
-# The goal of this section is to create Figure 1 from Autor (2003): a plot
-# showing two series over time:
-#   (1) The relative growth of THS employment (net of overall employment)
-#   (2) The number of states that have adopted any employment-at-will exception
-#
-# Why partial regression?
-# -----------------------
-# Raw THS employment is affected by overall state employment levels. A state
-# with a booming economy will have high THS employment simply because ALL
-# employment is high. We want to isolate the THS-SPECIFIC component of growth.
-#
-# Partial regression (also known as the Frisch-Waugh-Lovell theorem) works as
-# follows: to see the relationship between Y and X1 after controlling for X2,
-# you can regress Y on X2, take the residuals, and those residuals represent
-# the variation in Y that is NOT explained by X2.
-#
-# Here, we regress lstateths (log THS employment) on lnemp (log total
-# employment). The residuals (ehat) represent THS employment AFTER removing
-# the component explained by overall state employment -- i.e., THS employment
-# relative to what we would expect given the state's total employment level.
-#
-# Step 1.3: Run the partial regression and save residuals.
-# The sm.add_constant() function adds a column of ones (the intercept term).
-# model_partial.resid gives us the OLS residuals (ehat_i = Y_i - Yhat_i).
-# --------------------------------------------------------------------------
-
-# Step 1.3: Regress lstateths on lnemp, keep residuals
-model_partial = sm.OLS(
-    df['lstateths'],
-    sm.add_constant(df['lnemp'])
-).fit()
-df['ehat'] = model_partial.resid
-
-# --------------------------------------------------------------------------
-# Step 1.4: Create relative growth (relative to 1979)
-# --------------------------------------------------------------------------
-# We want each state's THS residual expressed relative to its OWN 1979 value.
-# This creates a "relative growth" measure: how much has this state's THS
-# employment (net of total employment) grown since 1979?
-#
-# Procedure:
-#   1. For each state, extract the residual from the FIRST year (1979).
-#      df.groupby('state')['ehat'].first() gets the first observation per state
-#      after sorting by year.
-#   2. Merge this base-year residual back onto the full dataset as variable 'a'.
-#   3. Subtract the base-year residual: lrelativeg = ehat - a.
-#      This makes lrelativeg = 0 for all states in 1979, and measures cumulative
-#      growth since 1979.
-#   4. Drop the temporary variables 'a' and 'ehat' (no longer needed).
-#
-# IMPORTANT: This is in log units, so a value of 0.50 means approximately 50%
-# more THS employment (relative to total employment) than in 1979.
-# --------------------------------------------------------------------------
-df = df.sort_values(['state', 'year'])
-first_year_resid = df.groupby('state')['ehat'].first().reset_index()
-first_year_resid.columns = ['state', 'a']
-df = df.merge(first_year_resid, on='state')
-df['lrelativeg'] = df['ehat'] - df['a']
-df = df.drop(columns=['a', 'ehat'])
-
-# --------------------------------------------------------------------------
-# Step 1.5: Create "any exception" indicator
-# --------------------------------------------------------------------------
-# This creates a binary variable 'any' that equals 1 if the state has adopted
-# AT LEAST ONE of the three exceptions (implied contract, public policy, or
-# good faith) by that year. This is used for the descriptive figure only.
-#
-# The condition (sum > 0) & (sum < inf) ensures we flag states with at least
-# one exception while guarding against any missing/infinite values.
-# The .astype(int) converts the boolean True/False to 1/0.
-# --------------------------------------------------------------------------
-df['any'] = ((df['mico'] + df['mppa'] + df['mgfa'] > 0) &
-             (df['mico'] + df['mppa'] + df['mgfa'] < np.inf)).astype(int)
-
-# --------------------------------------------------------------------------
-# Step 1.6: Collapse to year-level averages
-# --------------------------------------------------------------------------
-# We aggregate the state-level data to year-level means and counts:
-#   - lrelativeg: mean across states of the relative THS growth measure.
-#     This gives the average relative growth of THS employment across all states.
-#   - any_count: sum of 'any' across states = number of states with at least
-#     one exception recognized in that year.
-#
-# year_full converts the two-digit year to a four-digit year for plotting.
-#
-# In pandas, .agg() applies different aggregation functions to different columns.
-# This is analogous to Stata's -collapse- command.
-# --------------------------------------------------------------------------
-year_data = df.groupby('year').agg(
-    lrelativeg=('lrelativeg', 'mean'),
-    any_count=('any', 'sum')
-).reset_index()
-year_data['year_full'] = year_data['year'] + 1900
-
-# --------------------------------------------------------------------------
-# Step 1.7: Two-axis plot (Figure 1 from Autor, 2003)
-# --------------------------------------------------------------------------
-# This figure is crucial for motivating the DID analysis. It shows:
-#   LEFT AXIS (blue diamonds): Average relative growth of THS employment across
-#       states over time. A rising line means THS is growing faster than overall
-#       employment, consistent with the outsourcing hypothesis.
-#   RIGHT AXIS (orange triangles): Number of states that have adopted at least
-#       one employment-at-will exception. A rising step-like pattern reflects
-#       the staggered adoption of exceptions across states.
-#
-# What to look for:
-#   - Do THS employment and exception adoption move together over time?
-#   - The figure should show that as more states adopt exceptions (right axis
-#     rises), THS employment grows faster (left axis rises).
-#   - This is SUGGESTIVE but NOT CAUSAL evidence. The regression analysis in
-#     Part 2 provides the formal causal test.
-#
-# Technical notes on matplotlib:
-#   - fig, ax1 = plt.subplots() creates a figure and primary axis.
-#   - ax2 = ax1.twinx() creates a second y-axis sharing the same x-axis.
-#   - 'D-' means diamond markers connected by lines; '^-' means triangle markers.
-# --------------------------------------------------------------------------
-fig, ax1 = plt.subplots(figsize=(10, 6))
-ax2 = ax1.twinx()
-
-ax1.plot(year_data['year_full'], year_data['lrelativeg'], 'D-',
-         color='#4472C4', linewidth=2, markersize=6, label='Log relative growth of THS employment')
-ax1.set_xlabel('Year', fontsize=12)
-ax1.set_ylabel('Log THS Industry Size Relative to 1979', fontsize=11, color='#4472C4')
-ax1.axhline(y=0, color='black', linewidth=0.5)
-
-ax2.plot(year_data['year_full'], year_data['any_count'], '^-',
-         color='#ED7D31', linewidth=2, markersize=6, label='States recognizing an exception')
-ax2.set_ylabel('Number of States Recognizing An Exception', fontsize=11, color='#ED7D31')
-
-lines1, labels1 = ax1.get_legend_handles_labels()
-lines2, labels2 = ax2.get_legend_handles_labels()
-ax1.legend(lines1 + lines2, labels1 + labels2, loc='upper left', fontsize=9)
-
-plt.title('Relative THS Growth vs Employment-at-Will Exceptions', fontweight='bold', fontsize=13)
-plt.tight_layout()
-plt.savefig('fig_ch8_did_descriptive.png', dpi=150)
-plt.show()
-print("Figure saved: fig_ch8_did_descriptive.png")
-
-# --------------------------------------------------------------------------
-# INTERPRETATION OF THE DESCRIPTIVE FIGURE:
-# --------------------------------------------------------------------------
-# If you see both series rising together, this is consistent with the hypothesis
-# that employment-at-will exceptions drove THS growth. However, correlation does
-# not imply causation -- many other factors were also changing over this period
-# (e.g., globalization, deregulation, IT revolution). The formal DID regression
-# in Part 2 is needed to control for confounders via fixed effects.
-# --------------------------------------------------------------------------
-
-# ============================================================
-# PART 2: DID REGRESSION (Table 3 Replication)
-# ============================================================
-print("\n" + "=" * 60)
-print("PART 2: DID REGRESSION (Table 3 Replication)")
-print("=" * 60)
-
-# --------------------------------------------------------------------------
-# DID REGRESSION SETUP
-# --------------------------------------------------------------------------
-# We now estimate the formal DID regression model. The general specification is:
-#
-#   lstateths_it = alpha_i + gamma_t + delta * Exception_it + epsilon_it
-#
-# where:
-#   lstateths_it = log THS employment in state i, year t (dependent variable)
-#   alpha_i      = state fixed effects (absorbed by state dummies)
-#   gamma_t      = year fixed effects (absorbed by year dummies)
-#   Exception_it = treatment dummy (mico, mppa, or mgfa), equals 1 if state i
-#                  has adopted the exception by year t
-#   delta        = the DID coefficient of interest: the causal effect of adopting
-#                  the exception on log THS employment
-#   epsilon_it   = error term, clustered at the state level
-#
-# The augmented specification adds state-specific linear time trends:
-#
-#   lstateths_it = alpha_i + gamma_t + (alpha_i * t) + delta * Exception_it + epsilon_it
-#
-# where (alpha_i * t) is a set of interactions between state dummies and a
-# linear time trend. This allows each state to follow its own linear trajectory,
-# absorbing differential pre-existing trends.
-#
-# IMPORTANT IDENTIFICATION POINT:
-# The coefficient delta is identified from DEVIATIONS of the treatment indicator
-# from the state's own time path and from common year effects. In the staggered
-# design, states that adopt exceptions earlier serve as "treated" while states
-# that adopt later (or never) serve as "controls."
-#
-# DATA RELOAD:
-# We reload the original data to start fresh, avoiding any transformations from
-# the descriptive analysis (like residualizing or sample restrictions).
-# --------------------------------------------------------------------------
-
-# Reload original data for regression
-for _path in ['Chap8_autor.xlsx', '../data/Chap8_autor.xlsx', 'data/Chap8_autor.xlsx']:
-    if os.path.exists(_path):
-        df2 = pd.read_excel(_path)
-        break
-df2 = df2.sort_values(['state', 'year'])
-
-# --------------------------------------------------------------------------
-# Create time trend variable 't':
-# t = year - 78, so t=1 in 1979, t=2 in 1980, ..., t=17 in 1995.
-# This is used to construct state-specific linear time trends (state_i * t).
-# Subtracting 78 (rather than using the raw year) normalizes the trend to
-# start near zero, which improves numerical stability but does not affect
-# the regression results.
-# --------------------------------------------------------------------------
-df2['t'] = df2['year'] - 78
-
-# --------------------------------------------------------------------------
-# Create dummy variable matrices for fixed effects:
-#
-# STATE DUMMIES (state_dummies):
-#   pd.get_dummies(df2['state'], prefix='state', drop_first=True) creates a
-#   binary indicator for each state EXCEPT the first (which is the reference
-#   category). If there are 51 state codes, this produces 50 dummies.
-#   These dummies absorb all time-invariant state characteristics.
-#   In Stata, this is equivalent to: i.state
-#
-# YEAR DUMMIES (year_dummies):
-#   Similarly, year dummies absorb all state-invariant time effects.
-#   In Stata: i.year
-#
-# drop_first=True: One category is dropped to avoid perfect multicollinearity
-#   with the intercept (the "dummy variable trap"). The dropped category
-#   becomes the reference group.
-#
-# dtype=float: Ensures the dummies are floating-point numbers (required by
-#   statsmodels for matrix operations).
-# --------------------------------------------------------------------------
-state_dummies = pd.get_dummies(df2['state'], prefix='state', drop_first=True, dtype=float)
-year_dummies = pd.get_dummies(df2['year'], prefix='year', drop_first=True, dtype=float)
-
-# --------------------------------------------------------------------------
-# Create state-specific time trends:
-#
-# These are interactions between each state dummy and the linear time trend t.
-# For state j: state_j_trend = (state == j) * t
-# This variable equals 0 for all states except j, and equals t (1, 2, 3, ...)
-# for state j.
-#
-# Including these in the regression allows each state to have its own linear
-# trajectory in log THS employment. The DID coefficient is then identified from
-# deviations AROUND each state's own trend, which is a much stronger test.
-#
-# We drop the first state's trend (state_trends.iloc[:, 1:]) for identification,
-# paralleling the drop_first=True for state dummies.
-#
-# In Stata, this would be: i.state#c.t
-#
-# WHY THIS MATTERS FOR IDENTIFICATION:
-# Without state trends, a state that was already experiencing THS growth before
-# adopting an exception would falsely attribute that pre-existing growth to the
-# exception. State-specific trends absorb this confound.
-# --------------------------------------------------------------------------
-state_dummies_trend = pd.get_dummies(df2['state'], prefix='st', dtype=float)
-state_trends = state_dummies_trend.multiply(df2['t'].values, axis=0)
-state_trends.columns = [col + '_t' for col in state_trends.columns]
-state_trends = state_trends.iloc[:, 1:]  # drop first for identification
-
-# --------------------------------------------------------------------------
-# Construct the two base design matrices:
-#
-# base_X:       State FE + Year FE (no state trends)
-# base_X_trend: State FE + Year FE + State-specific linear time trends
-#
-# The treatment variables (mico, mppa, mgfa) will be added inside the
-# run_did() function, so these matrices contain only the fixed effects and
-# trends.
-# --------------------------------------------------------------------------
-y = df2['lstateths']
-base_X = pd.concat([state_dummies, year_dummies], axis=1)
-base_X_trend = pd.concat([state_dummies, year_dummies, state_trends], axis=1)
-
-results = {}
-
-# --------------------------------------------------------------------------
-# FUNCTION: run_did()
-# --------------------------------------------------------------------------
-# This function estimates a single DID specification with:
-#   - Two-way fixed effects (state + year dummies in X_base)
-#   - Optionally, state-specific time trends (if X_base = base_X_trend)
-#   - Cluster-robust standard errors at the state level
-#
-# Parameters:
-#   y:              Dependent variable (Series): log THS employment
-#   treatment_vars: List of treatment variable names (e.g., ['mico'] or
-#                   ['mico', 'mppa', 'mgfa'])
-#   X_base:         Design matrix with fixed effects (and optionally trends)
-#   cluster_var:    Variable to cluster on (Series): state identifier
-#   label:          String label for the specification (for printing)
-#
-# How cluster-robust standard errors work:
-#   The cov_type='cluster' option in statsmodels computes standard errors
-#   that are robust to arbitrary within-cluster correlation and heteroskedasticity.
-#   The 'groups' key specifies the cluster variable (state).
-#
-#   In Stata, this is equivalent to: reg y x, vce(cluster state)
-#
-#   Bertrand, Duflo, and Mullainathan (2004) showed that ignoring serial
-#   correlation in DID settings leads to massive over-rejection. For example,
-#   a 5% test may reject 45% of the time! Clustering at the state level is
-#   the standard correction.
-#
-# Returns: A dictionary with coefficients, standard errors, p-values, R-squared,
-#          and number of observations for the treatment variables.
-# --------------------------------------------------------------------------
-def run_did(y, treatment_vars, X_base, cluster_var, label):
-    """Run DID regression with state and year FE, clustered SEs"""
-    X = X_base.copy()
-    for tv in treatment_vars:
-        X[tv] = df2[tv].values
-    X = sm.add_constant(X)
-
-    # Drop rows with NaN
-    mask = y.notna() & X.notna().all(axis=1)
-    y_clean = y[mask]
-    X_clean = X[mask]
-    cluster_clean = cluster_var[mask]
-
-    model = sm.OLS(y_clean, X_clean).fit(
-        cov_type='cluster', cov_kwds={'groups': cluster_clean})
-
-    result = {}
-    for tv in treatment_vars:
-        result[tv] = {
-            'coef': model.params[tv],
-            'se': model.bse[tv],
-            'pval': model.pvalues[tv]
-        }
-    result['r2'] = model.rsquared
-    result['n'] = model.nobs
-    return result
-
-cluster = df2['state']
-
-# --------------------------------------------------------------------------
-# THE 8 SPECIFICATIONS (Table 3 from Autor, 2003)
-# --------------------------------------------------------------------------
-# Table 3 in Autor (2003) presents 8 columns, systematically varying:
-#   (A) Which exception is included (mico, mppa, mgfa, or all three together)
-#   (B) Whether state-specific linear time trends are included
-#
-# The 8 specifications are:
-#
-#   Col 1: mico only,               State+Year FE, NO trends
-#   Col 2: mico only,               State+Year FE, WITH state trends
-#   Col 3: mppa only,               State+Year FE, NO trends
-#   Col 4: mppa only,               State+Year FE, WITH state trends
-#   Col 5: mgfa only,               State+Year FE, NO trends
-#   Col 6: mgfa only,               State+Year FE, WITH state trends
-#   Col 7: all three together,      State+Year FE, NO trends
-#   Col 8: all three together,      State+Year FE, WITH state trends
-#
-# The even-numbered columns (2, 4, 6, 8) include state-specific time trends.
-# Comparing odd vs. even columns tells us whether the result is ROBUST to
-# controlling for differential state trajectories.
-#
-# HOW TO READ THE TABLE:
-#   - Each cell reports a coefficient and its clustered standard error.
-#   - Stars (*, **, ***) denote statistical significance at 10%, 5%, 1%.
-#   - A positive coefficient means the exception INCREASED THS employment.
-#   - A negative coefficient means the exception DECREASED THS employment.
-#   - The magnitude is approximately a percentage change (since the dependent
-#     variable is in logs). E.g., coef = 0.10 means ~10% increase.
-#
-# KEY COMPARISON:
-#   - If a coefficient is significant in the odd column but not in the even
-#     column (or changes sign), the result is NOT ROBUST to state trends.
-#     This suggests the baseline estimate was contaminated by pre-existing
-#     differential trends, casting doubt on the causal interpretation.
-#   - If a coefficient is stable across both columns, we gain confidence
-#     in the causal interpretation, because the estimate survives a test
-#     that absorbs differential state-level trends.
-# --------------------------------------------------------------------------
-
-# Column 1: mico only, no state trends
-print("\n--- Running 8 specifications (Table 3) ---")
-specs = [
-    ('Col 1', ['mico'], base_X, 'State+Year FE'),
-    ('Col 2', ['mico'], base_X_trend, 'State+Year FE + State trends'),
-    ('Col 3', ['mppa'], base_X, 'State+Year FE'),
-    ('Col 4', ['mppa'], base_X_trend, 'State+Year FE + State trends'),
-    ('Col 5', ['mgfa'], base_X, 'State+Year FE'),
-    ('Col 6', ['mgfa'], base_X_trend, 'State+Year FE + State trends'),
-    ('Col 7', ['mico', 'mppa', 'mgfa'], base_X, 'State+Year FE'),
-    ('Col 8', ['mico', 'mppa', 'mgfa'], base_X_trend, 'State+Year FE + State trends'),
-]
-
-all_results = {}
-for label, tvars, xbase, desc in specs:
-    try:
-        res = run_did(y, tvars, xbase, cluster, label)
-        all_results[label] = res
-        print(f"  {label} ({desc}):")
-        for tv in tvars:
-            star = '***' if res[tv]['pval'] < 0.01 else '**' if res[tv]['pval'] < 0.05 else '*' if res[tv]['pval'] < 0.10 else ''
-            print(f"    {tv}: {res[tv]['coef']:.4f} ({res[tv]['se']:.4f}){star}")
-        print(f"    R2={res['r2']:.4f}, N={res['n']:.0f}")
-    except Exception as e:
-        print(f"  {label}: Error - {e}")
-
-# --------------------------------------------------------------------------
-# INTERPRETATION OF INDIVIDUAL SPECIFICATION RESULTS:
-# --------------------------------------------------------------------------
-# As each specification runs, examine:
-#
-# 1. SIGN of the coefficient: Positive means the exception increased THS
-#    employment; negative means it decreased it.
-#
-# 2. MAGNITUDE: Since lstateths is in logs, the coefficient approximates a
-#    percentage change. A coefficient of 0.15 means roughly 15% higher THS
-#    employment after adoption.
-#
-# 3. STATISTICAL SIGNIFICANCE: The p-value tests H0: delta = 0 (no effect).
-#    Stars indicate: * p<0.10, ** p<0.05, *** p<0.01.
-#    Remember these are CLUSTERED standard errors, so they are conservative
-#    compared to non-clustered SEs.
-#
-# 4. ROBUSTNESS (odd vs. even columns): The critical comparison. If adding
-#    state trends dramatically changes the coefficient, the parallel trends
-#    assumption is suspect for that exception.
-#
-# 5. JOINT SPECIFICATION (Cols 7-8): When all three exceptions are included
-#    simultaneously, each coefficient is estimated conditional on the others.
-#    This tests whether each exception has an INDEPENDENT effect.
-# --------------------------------------------------------------------------
-
-# ============================================================
-# 3. RESULTS TABLE
-# ============================================================
-# --------------------------------------------------------------------------
-# FORMATTED SUMMARY TABLE
-# --------------------------------------------------------------------------
-# This section prints a formatted table combining all 8 specifications,
-# making it easy to compare coefficients across columns (as in the published
-# paper's Table 3).
-#
-# Each row corresponds to one treatment variable (mico, mppa, mgfa).
-# Each column corresponds to one specification (Col 1 through Col 8).
-# Cells show the coefficient with significance stars.
-# "--" indicates that the variable was not included in that specification.
-#
-# The bottom row indicates whether state-specific time trends were included.
-# --------------------------------------------------------------------------
-print("\n" + "=" * 60)
-print("SUMMARY TABLE: DID ESTIMATES")
-print("=" * 60)
-
-print(f"\n  {'':8s} {'Col1':>8s} {'Col2':>8s} {'Col3':>8s} {'Col4':>8s} "
-      f"{'Col5':>8s} {'Col6':>8s} {'Col7':>8s} {'Col8':>8s}")
-print(f"  {'-'*72}")
-
-for var in ['mico', 'mppa', 'mgfa']:
-    row = f"  {var:8s}"
-    for col_label in ['Col 1', 'Col 2', 'Col 3', 'Col 4', 'Col 5', 'Col 6', 'Col 7', 'Col 8']:
-        if col_label in all_results and var in all_results[col_label]:
-            coef = all_results[col_label][var]['coef']
-            pval = all_results[col_label][var]['pval']
-            star = '***' if pval < 0.01 else '**' if pval < 0.05 else '*' if pval < 0.10 else ''
-            row += f" {coef:>7.3f}{star}"
-        else:
-            row += f" {'--':>8s}"
-    print(row)
-
-print(f"\n  {'Trends':8s}", end="")
-for i in range(8):
-    print(f" {'Yes' if i % 2 == 1 else 'No':>8s}", end="")
+EXCEPTIONS = ["mico", "mppa", "mgfa"]
+print("Observations:", len(df))
+print("States:", df["state"].nunique(), " Years:", df["year"].nunique())
+print("Balanced panel:", bool((df.groupby("state").size() == df["year"].nunique()).all()))
 print()
+print(df[["lstateths", "lnemp"] + EXCEPTIONS].describe().round(3).to_string())
 
-# --------------------------------------------------------------------------
-# HOW TO READ THE SUMMARY TABLE:
-# --------------------------------------------------------------------------
-# 1. Focus first on the mico row (implied contract exception):
-#    - Compare Col 1 (no trends) vs Col 2 (with trends).
-#    - If both are positive, significant, and similar in magnitude, the implied
-#      contract exception has a ROBUST positive effect on THS employment.
-#    - This is Autor's main finding.
+# %% [markdown]
+# ผลข้างต้นแสดงว่าข้อมูลมี 850 ค่าสังเกต จาก 50 รัฐ รัฐละ 17 ปี ค่าเฉลี่ยของตัวแปรหุ่น (dummy variable) คือสัดส่วนของค่าสังเกตรัฐและปีที่มีข้อยกเว้นนั้น ข้อยกเว้น implied contract มีสัดส่วนร้อยละ 61.3 ข้อยกเว้น public policy มีสัดส่วนร้อยละ 62.6 และข้อยกเว้น good faith มีสัดส่วนร้อยละ 16.2 ตัวแปร `lstateths` มีส่วนเบี่ยงเบนมาตรฐาน 1.710 ซึ่งส่วนใหญ่สะท้อนขนาดที่แตกต่างกันของแต่ละรัฐ และการขยายตัวของธุรกิจ THS ตามเวลา แบบจำลองในส่วนถัดไปจึงต้องแยกความแตกต่าง 2 ส่วนนี้ออกจากผลของข้อยกเว้น
 #
-# 2. Then examine mppa (public policy) and mgfa (good faith):
-#    - Compare Col 3 vs Col 4 for mppa, Col 5 vs Col 6 for mgfa.
-#    - If the coefficient changes sign, loses significance, or changes magnitude
-#      substantially, the result is NOT ROBUST.
-#    - This means pre-existing state trends were confounding the baseline estimate.
+# การประมาณค่า DID อาศัยหน่วยที่สถานะของนโยบายเปลี่ยนไประหว่างช่วงเวลาที่ศึกษา เซลล์ต่อไปนี้จึงนับจำนวนรัฐตามรูปแบบการยอมรับข้อยกเว้นแต่ละประเภท
+
+# %%
+rows = {}
+for v in EXCEPTIONS:
+    w = df.pivot(index="state", columns="year", values=v)
+    rows[v] = {
+        "in force 1979": int(w[79].sum()),
+        "in force 1995": int(w[95].sum()),
+        "ever adopted": int(w.max(axis=1).sum()),
+        "never adopted": int((w.max(axis=1) == 0).sum()),
+        "status changes": int((w.nunique(axis=1) > 1).sum()),
+        "reversals": int((w.diff(axis=1) < 0).any(axis=1).sum()),
+    }
+adoption = pd.DataFrame(rows).T
+print("Number of states by type of exception, 1979-1995 (50 states)")
+print(adoption.to_string())
+
+# %% [markdown]
+# ข้อยกเว้น implied contract และ public policy มีรัฐที่เคยยอมรับประเภทละ 42 รัฐ โดยยังมีผลบังคับในปี 1995 ประเภทละ 41 รัฐ เนื่องจากมีรัฐที่ยกเลิกในภายหลังประเภทละ 1 รัฐ ส่วน good faith มีรัฐที่เคยยอมรับเพียง 13 รัฐ รัฐที่สถานะเปลี่ยนระหว่างช่วงที่ศึกษามี 35 รัฐในกรณี implied contract 33 รัฐในกรณี public policy และ 11 รัฐในกรณี good faith รัฐกลุ่มนี้เป็นแหล่งของความผันแปรที่ใช้ระบุผลของนโยบาย หากมีจำนวนน้อย ค่าประมาณมักมีความคลาดเคลื่อนสูง
+
+# %% [markdown]
+# ## ส่วนที่ 1 แนวคิดพื้นฐานและ DID แบบ 2 กลุ่ม 2 ช่วงเวลา
 #
-# 3. Finally, look at the joint specification (Cols 7-8):
-#    - When all three are included simultaneously, does mico remain significant?
-#    - Do mppa and mgfa change?
-#    - This tests for omitted variable bias from excluding related exceptions.
+# ### 1.1 แนวคิดและแบบจำลอง
 #
-# 4. The "Trends" row at the bottom reminds you which columns include
-#    state-specific trends (even columns = Yes, odd columns = No).
-# --------------------------------------------------------------------------
-
-# ============================================================
-# 4. INTERPRETATION
-# ============================================================
-# --------------------------------------------------------------------------
-# FINAL INTERPRETATION AND ECONOMIC SIGNIFICANCE
-# --------------------------------------------------------------------------
-# This section summarizes the key substantive findings from the replication
-# of Autor (2003), tying the statistical results back to economic theory
-# and policy implications.
-# --------------------------------------------------------------------------
-print("\n" + "=" * 60)
-print("4. INTERPRETATION OF DID RESULTS")
-print("=" * 60)
-
-print("""
-Key findings from Autor (2003):
-
-1. IMPLIED CONTRACT (mico):
-   - Positive and statistically significant in BOTH specifications
-   - Robust to inclusion of state-specific time trends
-   - Interpretation: Adoption of implied contract exceptions INCREASES
-     temporary help services (THS) employment
-   - Mechanism: Workers seek temp agency employment for protection
-     against wrongful discharge
-
-2. PUBLIC POLICY (mppa) and GOOD FAITH (mgfa):
-   - Results change substantially when state trends are included
-   - NOT robust -- suggests confounding state-level trends
-   - The parallel trends assumption may not hold for these exceptions
-
-3. WHY ROBUSTNESS TO STATE TRENDS MATTERS:
-   - DID relies on the parallel trends assumption
-   - If states that adopt exceptions were already trending differently,
-     the DID estimate is biased
-   - Including state x time trends allows for differential trends
-   - If the estimate survives, the causal interpretation is stronger
-""")
-
-# --------------------------------------------------------------------------
-# ADDITIONAL INTERPRETATION NOTES FOR STUDENTS:
-# --------------------------------------------------------------------------
-# WHY DOES MICO (IMPLIED CONTRACT) HAVE A ROBUST EFFECT?
-#   The implied contract exception is the broadest and most consequential for
-#   employers. When courts recognize implied contracts (e.g., from employee
-#   handbooks promising job security), firing becomes costly because employers
-#   must honor those implicit promises. This directly increases the relative
-#   cost of permanent workers vs. temporary workers, making temp agencies an
-#   attractive alternative. The economic mechanism is clear, and the DID
-#   estimate is robust because states that adopted mico were not on differential
-#   THS growth paths prior to adoption.
+# ผลลัพธ์ศักยภาพคือ ผลลัพธ์ที่หน่วย $i$ จะได้รับภายใต้สถานะของสิ่งทดลอง (treatment) แต่ละสถานะ ในบทนี้ สิ่งทดลองหมายถึงนโยบายที่ต้องการประเมินผล ซึ่งในกรณีของ Autor (2003) คือการที่รัฐยอมรับข้อยกเว้นต่อหลัก employment at will ให้ $Y_i^1$ เป็นผลลัพธ์เมื่อได้รับสิ่งทดลอง และ $Y_i^0$ เป็นผลลัพธ์เมื่อไม่ได้รับ ผลของสิ่งทดลองต่อหน่วย $i$ คือ $Y_i^1 - Y_i^0$ อย่างไรก็ตาม ข้อมูลจริงมีผลลัพธ์เพียงค่าเดียวต่อหน่วย กล่าวคือ
 #
-# WHY ARE MPPA AND MGFA NOT ROBUST?
-#   Public policy exceptions (mppa) protect workers from being fired for
-#   specific reasons (e.g., refusing to commit a crime). This is narrower than
-#   implied contract and may not significantly increase overall firing costs.
-#   Good faith exceptions (mgfa) are rare and weakly enforced. For both, the
-#   lack of robustness to state trends suggests that states adopting these
-#   exceptions were systematically different in ways that also affected THS
-#   growth, violating the parallel trends assumption.
+# $$ Y_i^{obs} = D_i Y_i^1 + (1 - D_i) Y_i^0 $$
 #
-# WHAT DOES IT MEAN WHEN A COEFFICIENT CHANGES SIGN OR SIGNIFICANCE WITH TRENDS?
-#   If a coefficient is positive without trends but becomes negative or
-#   insignificant with trends, it means the initial positive finding was driven
-#   by pre-existing differential trends -- states that adopted the exception
-#   were ALREADY experiencing THS growth before adoption. The "effect" was
-#   actually a continuation of a pre-existing trend, not a causal consequence
-#   of the policy change. This is a textbook example of why testing robustness
-#   to trends is essential in any DID analysis.
+# ข้อจำกัดนี้เป็นปัญหาพื้นฐานของการอนุมานเชิงสาเหตุ การวิเคราะห์จึงมุ่งประมาณค่าเฉลี่ยของผล ได้แก่ ผลเฉลี่ยของประชากร (average treatment effect: ATE) และผลเฉลี่ยของหน่วยที่ได้รับสิ่งทดลอง (average treatment effect on the treated: ATT)
 #
-# THE BROADER LESSON FOR DID PRACTITIONERS:
-#   Always test the parallel trends assumption. Methods include:
-#     (a) Including group-specific time trends (as done here)
-#     (b) Event study / leads-and-lags analysis (checking for pre-trends)
-#     (c) Placebo tests (using fake treatment dates)
-#     (d) Visual inspection of pre-treatment trends
-#   If results are not robust, the causal interpretation is weakened, and you
-#   should be transparent about this limitation in your research.
-# --------------------------------------------------------------------------
+# $$ ATE = E[Y_i^1 - Y_i^0], \qquad ATT = E[Y_i^1 - Y_i^0 \mid D_i = 1] $$
+#
+# หากมีข้อมูลเพียงช่วงเวลาเดียว การประมาณ ATE ต้องอาศัยข้อสมมติความเป็นอิสระแบบมีเงื่อนไข (conditional independence assumption: CIA) ซึ่งกำหนดว่า เมื่อควบคุมตัวแปรที่สังเกตได้ $X_i$ แล้ว การได้รับสิ่งทดลองเป็นอิสระจากผลลัพธ์ศักยภาพ
+#
+# $$ (Y_i^1, Y_i^0) \perp D_i \mid X_i $$
+#
+# ตัวแปร $X_i$ คือตัวแปรกวน (confounder) ซึ่งมีผลต่อทั้งการได้รับสิ่งทดลองและผลลัพธ์ นอกจาก CIA แล้ว การประมาณ ATE ยังต้องอาศัยข้อสมมติ SUTVA (stable unit treatment value assumption) ซึ่งอธิบายในหัวข้อ 1.2 และเงื่อนไขการซ้อนทับ (overlap) ซึ่งกำหนดว่า ที่ทุกค่าของ $X_i$ มีโอกาสพบทั้งหน่วยที่ได้รับและหน่วยที่ไม่ได้รับสิ่งทดลอง หากข้อสมมติทั้ง 3 ข้อเป็นจริง ผลของสิ่งทดลองเท่ากันทุกหน่วย และกำหนดรูปแบบสมการถดถอยได้ถูกต้อง สามารถประมาณ ATE ด้วยสมการถดถอยต่อไปนี้ได้
+#
+# $$ y_i = \alpha_0 + D_i\rho + X_i\eta + \varepsilon_i $$
+#
+# หากละตัวแปรกวนไว้ในค่าคลาดเคลื่อน ค่าคาดหมายของค่าคลาดเคลื่อนจะต่างกันระหว่างกลุ่ม กล่าวคือ $E[\varepsilon_i \mid D_i = 1] \neq E[\varepsilon_i \mid D_i = 0]$ และค่าประมาณ $\rho$ จะเอนเอียง (bias) ในทางปฏิบัติ ตัวแปรกวนบางตัวไม่มีในข้อมูล วิธี DID ใช้ข้อมูลก่อนและหลังนโยบาย เพื่อขจัดตัวแปรกวนที่คงที่ตามเวลา แม้ไม่ได้วัดตัวแปรนั้นไว้
+#
+# กรณีพื้นฐานของ DID มี 2 ช่วงเวลา คือ $t = 0$ ซึ่งยังไม่มีหน่วยใดได้รับสิ่งทดลอง และ $t = 1$ ซึ่งมีบางหน่วยได้รับสิ่งทดลอง สมการถดถอยคือ
+#
+# $$ y_{it} = \alpha_0 + D_i \alpha_1 + \delta t + (D_i \times t)\rho + \varepsilon_{it} $$
+#
+# โดย $D_i$ เท่ากับ 1 หากหน่วย $i$ อยู่ในกลุ่มทดลอง (treatment group) และเท่ากับ 0 หากอยู่ในกลุ่มควบคุม (control group) พารามิเตอร์ $\alpha_1$ คือความแตกต่างระหว่างกลุ่มที่มีอยู่ก่อน $\delta$ คือการเปลี่ยนแปลงตามเวลาที่ทั้ง 2 กลุ่มมีร่วมกัน และ $\rho$ คือผลของสิ่งทดลอง ค่าประมาณ $\rho$ จาก OLS เท่ากับผลต่างของการเปลี่ยนแปลงในค่าเฉลี่ย
+#
+# $$ \hat{\rho} = (\bar{y}_{T,1} - \bar{y}_{T,0}) - (\bar{y}_{C,1} - \bar{y}_{C,0}) $$
+#
+# การหาผลต่างครั้งแรกขจัดลักษณะของแต่ละหน่วยที่คงที่ตามเวลา ส่วนการหาผลต่างครั้งที่ 2 ขจัดเหตุการณ์ที่กระทบทั้ง 2 กลุ่มเท่ากัน
+#
+# ### 1.2 ข้อสมมติ
+#
+# การตีความ $\rho$ เป็นผลเชิงสาเหตุต้องอาศัยข้อสมมติสำคัญ 3 ข้อ ข้อที่ 1 คือ SUTVA ซึ่งกำหนดว่า ผลลัพธ์ศักยภาพของหน่วยหนึ่งไม่ขึ้นกับสถานะของหน่วยอื่น และสิ่งทดลองมีรูปแบบเดียวกันสำหรับทุกหน่วย ข้อที่ 2 คือ การไม่ปรับตัวล่วงหน้า (no anticipation) ซึ่งกำหนดว่า สิ่งทดลองไม่มีผลต่อผลลัพธ์ก่อนช่วงเวลาที่เริ่มใช้ หากหน่วยในกลุ่มทดลองปรับพฤติกรรมก่อนนโยบายมีผล ค่าเฉลี่ยในช่วงก่อนจะรวมผลของนโยบายไว้บางส่วน และค่าประมาณ DID จะเอนเอียง ข้อที่ 3 คือ ข้อสมมติแนวโน้มร่วม ซึ่งกำหนดว่า หากไม่มีสิ่งทดลอง ค่าเฉลี่ยของผลลัพธ์ในทั้ง 2 กลุ่มจะเปลี่ยนแปลงเท่ากัน
+#
+# $$ E[y_{i1}^0 - y_{i0}^0 \mid D_i] = \delta $$
+#
+# ข้อสมมตินี้อนุญาตให้ระดับของผลลัพธ์ต่างกันได้ แต่ไม่อนุญาตให้การเปลี่ยนแปลงต่างกัน ทั้งนี้ ผลลัพธ์ของกลุ่มทดลองในช่วงหลังหากไม่ได้รับสิ่งทดลอง (counterfactual outcome) ไม่ปรากฏในข้อมูล จึงไม่สามารถทดสอบข้อสมมตินี้โดยตรงได้ หากผลของสิ่งทดลองเท่ากันทุกหน่วย $\rho$ จะเป็นทั้ง ATE และ ATT แต่หากผลแตกต่างกันระหว่างหน่วย ข้อสมมติแนวโน้มร่วมรองรับการตีความ $\rho$ เป็น ATT
+#
+# ### 1.3 การคำนวณจากข้อมูล
+#
+# ตัวอย่างนี้ใช้ข้อมูลปีแรกและปีสุดท้าย คือปี 1979 และ 1995 กลุ่มทดลองคือรัฐที่ยังไม่มีข้อยกเว้น implied contract ในปี 1979 และมีในปี 1995 กลุ่มควบคุมคือรัฐที่ไม่เคยยอมรับข้อยกเว้นนี้ตลอดช่วงเวลา รัฐที่ยอมรับแล้วตั้งแต่ปี 1979 และรัฐที่ยกเลิกในภายหลังไม่รวมอยู่ในตัวอย่าง เนื่องจากไม่เป็นไปตามโครงสร้างของแบบจำลอง 2 กลุ่ม 2 ช่วงเวลา
+#
+# การคำนวณใช้วิธี 3 วิธี คือ ผลต่างของค่าเฉลี่ย 4 ค่า สมการถดถอยที่มีพจน์ปฏิสัมพันธ์ (interaction) $D_i \times t$ และสมการผลต่างครั้งแรก (first difference) ซึ่งได้จากการลบสมการของช่วงเวลา $t = 0$ ออกจากสมการของช่วงเวลา $t = 1$
+#
+# $$ y_{i1} - y_{i0} = \delta + D_i\rho + (\varepsilon_{i1} - \varepsilon_{i0}) $$
+#
+# พจน์ $\alpha_0$ และ $D_i\alpha_1$ หายไปเพราะคงที่ตามเวลา สัมประสิทธิ์ของ $D_i$ ในสมการนี้จึงเป็น $\rho$ ตัวเดียวกัน
+#
+# | ขั้นตอน | Stata | Python |
+# | --- | --- | --- |
+# | ค่าเฉลี่ยรายกลุ่ม | `table D post, statistic(mean lstateths)` | `two.groupby(["D", "post"])["lstateths"].mean()` |
+# | สมการที่มี interaction | `reg lstateths i.D##i.post, cluster(state)` | `sm.OLS(y, X).fit(cov_type="cluster", ...)` |
+# | สมการผลต่างครั้งแรก | `reg dy D, vce(robust)` | `sm.OLS(dy, X).fit(cov_type="HC1", use_t=True)` |
+#
+# คำสั่ง Stata ในตารางต้องสร้างตัวแปร `D`, `post` และ `dy` ก่อน ดังนี้
+#
+# ```stata
+# bysort state (year): gen mico79 = mico[1]
+# bysort state (year): gen mico95 = mico[_N]
+# bysort state: egen evermico = max(mico)
+# gen D = (mico79 == 0 & mico95 == 1)
+# keep if D == 1 | evermico == 0
+# keep if year == 79 | year == 95
+# gen post = (year == 95)
+# bysort state (year): gen dy = lstateths[2] - lstateths[1] if _n == 2
+# ```
+#
+# คำสั่ง `keep` ในชุดคำสั่งนี้ตัดข้อมูลบางส่วนออก ดังนั้น เมื่อจบตัวอย่างนี้แล้วต้องโหลดข้อมูลใหม่ด้วยคำสั่ง `use "Chap 8 autor-jole-2003-edited.dta", clear` ก่อนใช้คำสั่งของหัวข้อถัดไป
 
-print("\n" + "=" * 60)
-print("END OF CHAPTER 8")
-print("=" * 60)
+# %%
+FIRST_YEAR, LAST_YEAR = 79, 95
+
+# กำหนดกลุ่มทดลองและกลุ่มควบคุมจากประวัติของ mico ในแต่ละรัฐ
+w = df.pivot(index="state", columns="year", values="mico")
+treated = w.index[(w[FIRST_YEAR] == 0) & (w[LAST_YEAR] == 1)]
+control = w.index[w.max(axis=1) == 0]
+print(f"Treated states: {len(treated)}, control states: {len(control)}, excluded: {len(w) - len(treated) - len(control)}")
+
+two = df[df["state"].isin(treated.union(control)) & df["year"].isin([FIRST_YEAR, LAST_YEAR])].copy()
+two["D"] = two["state"].isin(treated).astype(int)
+two["post"] = (two["year"] == LAST_YEAR).astype(int)
+two["D_post"] = two["D"] * two["post"]
+
+# วิธีที่ 1 ผลต่างของค่าเฉลี่ย 4 ค่า
+means = two.groupby(["D", "post"])["lstateths"].mean().unstack("post")
+means.columns = [str(1900 + FIRST_YEAR), str(1900 + LAST_YEAR)]
+means.index = ["Control", "Treated"]
+means["Change"] = means.iloc[:, 1] - means.iloc[:, 0]
+print()
+print("Mean of log THS employment")
+print(means.round(4).to_string())
+print(f"Difference in differences = {means.loc['Treated', 'Change'] - means.loc['Control', 'Change']:.4f}")
+
+# วิธีที่ 2 สมการถดถอยที่มี interaction และ cluster ตามรัฐ
+res_int = sm.OLS(two["lstateths"], sm.add_constant(two[["D", "post", "D_post"]])).fit(
+    cov_type="cluster", cov_kwds={"groups": two["state"]}, use_t=True)
+
+# วิธีที่ 3 ผลต่างครั้งแรกของแต่ละรัฐ
+wide = two.pivot(index="state", columns="post", values="lstateths")
+dy = wide[1] - wide[0]
+D = pd.Series(dy.index.isin(treated).astype(int), index=dy.index, name="D")
+res_fd = sm.OLS(dy, sm.add_constant(D)).fit(cov_type="HC1", use_t=True)
+
+compare = pd.DataFrame({
+    "coef": [res_int.params["D_post"], res_fd.params["D"]],
+    "se": [res_int.bse["D_post"], res_fd.bse["D"]],
+    "p": [res_int.pvalues["D_post"], res_fd.pvalues["D"]],
+    "ci_low": [res_int.conf_int().loc["D_post", 0], res_fd.conf_int().loc["D", 0]],
+    "ci_high": [res_int.conf_int().loc["D_post", 1], res_fd.conf_int().loc["D", 1]],
+}, index=["Interaction model", "First difference"])
+print()
+print(compare.round(4).to_string())
+
+# แผนภาพ DID: เส้นประคือค่าของกลุ่มทดลองหากเปลี่ยนแปลงเท่ากับกลุ่มควบคุม
+counterfactual = means.iloc[1, 0] + means.loc["Control", "Change"]
+print()
+print(f"Counterfactual mean of the treated group in {1900 + LAST_YEAR} = {counterfactual:.4f}")
+fig, ax = plt.subplots(figsize=(7, 4.5))
+ax.plot([0, 1], means.iloc[0, :2], marker="o", color="#1f4e79", label="Control group")
+ax.plot([0, 1], means.iloc[1, :2], marker="s", color="#a23b3b", label="Treatment group")
+ax.plot([0, 1], [means.iloc[1, 0], counterfactual], linestyle="--", color="#a23b3b",
+        label="Treatment group, counterfactual")
+ax.set_xticks([0, 1])
+ax.set_xticklabels(means.columns[:2])
+ax.set_xlabel("Year")
+ax.set_ylabel("Mean of log THS employment")
+ax.set_title("Difference in differences with 2 groups and 2 periods")
+ax.legend(frameon=False)
+fig.tight_layout()
+plt.show()
+
+# %% [markdown]
+# ### 1.4 การอ่านผลและการตีความ
+#
+# ตารางแรกแสดงค่าเฉลี่ยของ log การจ้างงาน THS ใน 2 กลุ่มและ 2 ปี คอลัมน์ Change คือการเปลี่ยนแปลงระหว่างปี 1979 กับ 1995 กลุ่มทดลอง 34 รัฐมีค่าเฉลี่ยเพิ่มขึ้น 2.0800 ส่วนกลุ่มควบคุม 8 รัฐเพิ่มขึ้น 2.1925 ในหน่วย log ค่าเฉลี่ยเรขาคณิตของการจ้างงานในปี 1995 จึงคิดเป็นประมาณ 8.0 เท่าและ 9.0 เท่าของปี 1979 ตามลำดับ ซึ่งคำนวณจาก $\exp(2.0800)$ และ $\exp(2.1925)$ ค่า DID เท่ากับ -0.1125 หมายความว่า การจ้างงาน THS ของกลุ่มทดลองในปี 1995 ต่ำกว่าระดับที่คาดจากการเปลี่ยนแปลงของกลุ่มควบคุมประมาณร้อยละ 10.6 ซึ่งคำนวณจาก $100(\exp(-0.1125) - 1)$ ทั้ง 3 วิธีให้ค่าเดียวกันตามที่ทฤษฎีระบุ standard error ของวิธีที่ 2 และ 3 ต่างกันเล็กน้อย เพราะตัวปรับสำหรับตัวอย่างขนาดเล็กของ cluster และ HC1 ไม่เหมือนกัน
+#
+# แผนภาพแสดงค่าเฉลี่ยของทั้ง 2 กลุ่ม เส้นประคือค่าของกลุ่มทดลองภายใต้ข้อสมมติแนวโน้มร่วม ซึ่งเท่ากับ 9.8910 ในปี 1995 ส่วนค่าที่เกิดขึ้นจริงคือ 9.7785 ระยะห่างระหว่าง 2 ค่านี้คือค่าประมาณ DID เท่ากับ -0.1125
+#
+# ค่า p อยู่ที่ประมาณ 0.77 จึงไม่สามารถปฏิเสธสมมติฐานว่าผลเป็นศูนย์ได้ ผลดังกล่าวมิได้แสดงว่าข้อยกเว้นไม่มีผล เพราะ standard error สูงถึงประมาณ 0.38 ช่วงความเชื่อมั่น (confidence interval) ร้อยละ 95 จึงกว้าง คือตั้งแต่ประมาณ -0.88 ถึง 0.66 ในหน่วย log และรวมทั้งผลลบและผลบวกขนาดใหญ่ไว้ด้วย
+#
+# ### 1.5 ข้อจำกัดและข้อผิดพลาดที่พบบ่อย
+#
+# การใช้เพียง 2 ปีทำให้ไม่ได้ใช้ข้อมูลอีก 15 ปี และไม่ได้ใช้ความแตกต่างของปีที่แต่ละรัฐเริ่มยอมรับข้อยกเว้น อีกทั้งกลุ่มควบคุมมีเพียง 8 รัฐ ค่าประมาณจึงอ่อนไหวต่อเหตุการณ์เฉพาะของรัฐเหล่านี้ ข้อผิดพลาดที่พบบ่อยคือ การเปรียบเทียบเฉพาะค่าเฉลี่ยของปีสุดท้าย ซึ่งรวมความแตกต่างของขนาดรัฐไว้ด้วย และการเปรียบเทียบเฉพาะกลุ่มทดลองก่อนกับหลัง ซึ่งรวมการขยายตัวของธุรกิจ THS ทั้งประเทศไว้ด้วย ส่วนที่ 3 จะใช้แบบจำลองที่ใช้ข้อมูลครบทุกรัฐและทุกปี
+
+# %% [markdown]
+# ## ส่วนที่ 2 การเติบโตของธุรกิจ THS และการยอมรับข้อยกเว้น
+#
+# ### 2.1 แนวคิดและวิธีคำนวณ
+#
+# แผนภาพในส่วนนี้แสดงภาพรวมของตัวแปรตามและนโยบาย ก่อนการประมาณแบบจำลอง โดยเป็นไปตาม Figure 2 ของ Autor (2003) ในสไลด์บรรยาย เส้นแรกคือค่าเฉลี่ยข้ามรัฐของ log การจ้างงาน THS เทียบกับปี 1979 หลังปรับการเติบโตของการจ้างงานรวม เส้นที่ 2 คือจำนวนรัฐที่มีข้อยกเว้นอย่างน้อย 1 ประเภท
+#
+# ขั้นแรกคือการถดถอย log การจ้างงาน THS บน log การจ้างงานรวม
+#
+# $$ lstateths_{jt} = \pi_0 + \pi_1 \, lnemp_{jt} + e_{jt} $$
+#
+# โดย $\pi_0$ คือค่าคงที่ และ $\pi_1$ คือความชัน ซึ่งวัดความสัมพันธ์ระหว่างการจ้างงานรวมกับการจ้างงาน THS ค่าคลาดเคลื่อนที่ประมาณได้ (residual) $\hat{e}_{jt}$ คือส่วนของ log การจ้างงาน THS ที่ไม่ได้อธิบายด้วยขนาดของการจ้างงานรวม จากนั้นจึงลบด้วยค่าของรัฐเดียวกันในปี 1979 ได้การเติบโตสัมพัทธ์ $\hat{e}_{jt} - \hat{e}_{j,1979}$ ซึ่งเท่ากับศูนย์ในปี 1979 ทุกรัฐโดยนิยาม
+#
+# ### 2.2 ข้อสมมติ
+#
+# แผนภาพนี้เป็นสถิติพรรณนา จึงไม่ต้องอาศัยข้อสมมติเชิงสาเหตุ แต่การอ่านเส้นแรกเป็นการเติบโตที่ปรับขนาดแล้ว ต้องถือว่าความสัมพันธ์ระหว่าง log ของ THS กับ log ของการจ้างงานรวมเป็นเส้นตรง และมีความชันเท่ากันในทุกรัฐและทุกปี
+#
+# ### 2.3 คำสั่งที่ใช้
+#
+# | ขั้นตอน | Stata | Python |
+# | --- | --- | --- |
+# | ถดถอยและเก็บ residual | `reg lstateths lnemp` แล้ว `predict ehat, resid` | `sm.OLS(y, X).fit().resid` |
+# | ค่าของปี 1979 ในแต่ละรัฐ | `bysort state (year): g a = ehat[1]` | `groupby("state")["ehat"].transform("first")` |
+# | การเติบโตเทียบกับปี 1979 | `g lrelativeg = ehat - a` | `fig_df["ehat"] - fig_df.groupby("state")["ehat"].transform("first")` |
+# | ตัวแปรหุ่น any | `g any = (mico + mppa + mgfa > 0 & mico + mppa + mgfa < .)` | `(df[EXCEPTIONS].sum(axis=1) > 0).astype(int)` |
+# | รวมเป็นรายปี | `collapse (mean) lrelativeg (sum) any, by(year)` | `groupby("year").agg(...)` |
+# | แผนภาพ 2 แกน | `twoway (connected lrelativeg year) (connected any year, yaxis(2))` | `ax1.plot(...)` และ `ax1.twinx()` |
+#
+# คำสั่ง `collapse` แทนที่ข้อมูลรายรัฐด้วยข้อมูลรายปี ดังนั้น เมื่อจบส่วนนี้แล้วต้องโหลดข้อมูลใหม่ด้วยคำสั่ง `use "Chap 8 autor-jole-2003-edited.dta", clear` ก่อนใช้คำสั่งของส่วนที่ 3
+
+# %%
+fig_df = df[["state", "year", "lstateths", "lnemp"] + EXCEPTIONS].copy()
+
+partial = sm.OLS(fig_df["lstateths"], sm.add_constant(fig_df["lnemp"])).fit()
+print("Regression of lstateths on lnemp")
+print(partial.params.round(4).to_string())
+
+# การเติบโตสัมพัทธ์เทียบกับปี 1979 ของรัฐเดียวกัน (ข้อมูลเรียงตามรัฐและปีแล้ว)
+fig_df["ehat"] = partial.resid
+fig_df["lrelativeg"] = fig_df["ehat"] - fig_df.groupby("state")["ehat"].transform("first")
+fig_df["any_exception"] = (fig_df[EXCEPTIONS].sum(axis=1) > 0).astype(int)
+
+by_year = fig_df.groupby("year").agg(
+    lrelativeg=("lrelativeg", "mean"), any_exception=("any_exception", "sum"))
+by_year.index = by_year.index + 1900
+by_year["adjusted ratio to 1979"] = np.exp(by_year["lrelativeg"])
+print()
+print(by_year.round(3).to_string())
+
+# %%
+fig, ax1 = plt.subplots(figsize=(9, 5.5))
+ax2 = ax1.twinx()
+line1, = ax1.plot(by_year.index, by_year["lrelativeg"], marker="D", color="#1f4e79",
+                  label="Log relative growth of THS employment")
+line2, = ax2.plot(by_year.index, by_year["any_exception"], marker="^", linestyle="--", color="#a23b3b",
+                  label="States recognizing an exception to employment at will")
+ax1.axhline(0, color="black", linewidth=0.6)
+ax1.set_ylim(-0.5, 2)
+ax2.set_ylim(0, 50)
+ax1.set_xticks(range(1979, 1996, 2))
+ax1.set_xlabel("Year")
+ax1.set_ylabel("Log THS industry size relative to 1979")
+ax2.set_ylabel("Number of states recognizing an exception")
+ax1.legend(handles=[line1, line2], loc="upper center", bbox_to_anchor=(0.5, -0.12), ncol=2, frameon=False)
+ax1.set_title("THS employment growth and exceptions to employment at will, 1979-1995")
+fig.tight_layout()
+plt.show()
+
+# %% [markdown]
+# ### 2.4 การอ่านผลและการตีความ
+#
+# แกนซ้ายแสดงการเติบโตสัมพัทธ์ในหน่วย log และแกนขวาแสดงจำนวนรัฐ คอลัมน์ `adjusted ratio to 1979` แปลงค่า log กลับเป็นอัตราส่วนของการจ้างงาน THS เทียบกับปี 1979 หลังปรับด้วยการจ้างงานรวม โดยใช้ $\exp(\cdot)$ และเนื่องจากคำนวณจากค่าเฉลี่ยของ log ข้ามรัฐ จึงเป็นค่าเฉลี่ยเรขาคณิต
+#
+# สมการในขั้นแรกให้ค่า $\hat{\pi}_1$ เท่ากับ 1.498 หมายความว่า การจ้างงานรวมที่สูงขึ้นร้อยละ 1 สัมพันธ์กับการจ้างงาน THS ที่สูงขึ้นประมาณร้อยละ 1.5 ค่านี้ใช้ปรับขนาดของการจ้างงานเท่านั้น มิใช่ผลเชิงสาเหตุ
+#
+# การเติบโตสัมพัทธ์อยู่ใกล้ศูนย์ระหว่างปี 1979 ถึง 1983 จากนั้นเพิ่มเป็น 0.309 ในปี 1984 และ 1.639 ในปี 1995 กล่าวคือ หลังปรับด้วยการจ้างงานรวมแล้ว การจ้างงาน THS ในปี 1995 คิดเป็นประมาณ 5.15 เท่าของปี 1979 จำนวนรัฐที่มีข้อยกเว้นอย่างน้อย 1 ประเภทเพิ่มจาก 13 รัฐในปี 1979 เป็น 35 รัฐในปี 1983 และ 46 รัฐตั้งแต่ปี 1992 รัฐส่วนใหญ่จึงมีข้อยกเว้นอย่างน้อย 1 ประเภทแล้วก่อนช่วงที่ธุรกิจ THS ขยายตัวเร็ว ข้อมูลชุดนี้ให้เส้นกราฟเดียวกับแผนภาพ Stata ในสไลด์บรรยาย (ไฟล์ PDF) หน้า 19 ส่วนแผนภาพต้นฉบับของบทความในสไลด์บรรยาย (ไฟล์ PDF) หน้า 16 มีการเติบโตในปี 1995 ต่ำกว่าเล็กน้อย คือประมาณ 1.5 และมีจำนวนรัฐในปี 1983 ประมาณ 34 รัฐ
+#
+# ### 2.5 ข้อจำกัดและข้อผิดพลาดที่พบบ่อย
+#
+# การที่เส้นทั้ง 2 เพิ่มขึ้นในช่วงเวลาใกล้กันไม่เพียงพอต่อการสรุปผลเชิงสาเหตุ เพราะปัจจัยระดับประเทศอื่นอาจทำให้ธุรกิจ THS ขยายตัวในทุกรัฐพร้อมกัน แผนภาพนี้ไม่ได้แยกรัฐที่มีข้อยกเว้นออกจากรัฐที่ไม่มี จึงใช้ตรวจสอบข้อสมมติแนวโน้มร่วมไม่ได้
+#
+# ข้อผิดพลาดที่พบบ่อยอีกข้อหนึ่งคือ การอ่านผลต่างของ log ขนาดใหญ่เป็นร้อยละโดยตรง ค่า log ที่เพิ่มขึ้น 0.50 หมายถึงการเพิ่มขึ้นร้อยละ $100(\exp(0.50) - 1) = 64.9$ มิใช่ร้อยละ 50 การประมาณโดยตรงใช้ได้เมื่อผลต่างมีค่าใกล้ศูนย์เท่านั้น
+
+# %% [markdown]
+# ## ส่วนที่ 3 แบบจำลอง DID ที่มีหลายรัฐและหลายปี
+#
+# ### 3.1 แนวคิดและแบบจำลอง
+#
+# รัฐต่าง ๆ ยอมรับข้อยกเว้นในปีที่ต่างกัน แบบจำลอง 2 กลุ่ม 2 ช่วงเวลาจึงขยายเป็นกรณีที่มี $G$ กลุ่มและ $T$ ช่วงเวลา
+#
+# $$ y_{gt} = \gamma_g + \lambda_t + D_{gt}\rho + \varepsilon_{gt} $$
+#
+# โดย $\gamma_g$ คือผลคงที่ของรัฐ (state fixed effects) ซึ่งควบคุมลักษณะที่คงที่ตามเวลาของแต่ละรัฐ $\lambda_t$ คือผลคงที่ของปี (year fixed effects) ซึ่งควบคุมเหตุการณ์ที่กระทบทุกรัฐเท่ากันในแต่ละปี และ $D_{gt}$ เท่ากับ 1 หากข้อยกเว้นมีผลในรัฐ $g$ ในปี $t$ แบบจำลองนี้มักเรียกว่า two-way fixed effects ค่า $\rho$ ได้จากการเปรียบเทียบการเปลี่ยนแปลงในรัฐที่สถานะเปลี่ยน กับการเปลี่ยนแปลงในรัฐที่สถานะไม่เปลี่ยนในช่วงเดียวกัน
+#
+# แบบจำลองที่ 2 เพิ่มแนวโน้มเวลาเชิงเส้นเฉพาะรัฐ (state-specific linear trends)
+#
+# $$ y_{gt} = \gamma_g + \lambda_t + \theta_g t + D_{gt}\rho + \varepsilon_{gt} $$
+#
+# โดย $t$ คือลำดับปี เริ่มจาก 1 ในปี 1979 และ $\theta_g$ คือความชันของแนวโน้มเวลาของรัฐ $g$
+#
+# Table 3 ของ Autor (2003) รายงาน 8 คอลัมน์ คอลัมน์ 1 ถึง 6 ใช้ข้อยกเว้นทีละประเภท คอลัมน์ 7 และ 8 ใช้พร้อมกัน 3 ประเภท คอลัมน์เลขคี่มีเฉพาะผลคงที่ของรัฐและปี คอลัมน์เลขคู่เพิ่มแนวโน้มเฉพาะรัฐ
+#
+# เหตุผลทางเศรษฐศาสตร์ของแบบจำลองอยู่ที่พฤติกรรมของนายจ้าง ข้อยกเว้นต่อหลัก employment at will เพิ่มความเสี่ยงที่นายจ้างจะถูกฟ้องร้องเรื่องการเลิกจ้างโดยมิชอบ นายจ้างจึงอาจใช้แรงงานผ่านบริษัทบริการแรงงานชั่วคราว เพื่อลดความเสี่ยงนั้น สมมติฐานนี้คาดว่า $\rho$ มีค่าเป็นบวก
+#
+# ### 3.2 ข้อสมมติ
+#
+# การตีความ $\rho$ เป็นผลเชิงสาเหตุต้องอาศัยข้อสมมติว่า หากไม่มีการยอมรับข้อยกเว้น ค่าคาดหมายของการเปลี่ยนแปลงใน log การจ้างงาน THS จะเท่ากันในทุกรัฐ กล่าวคือ
+#
+# $$ E[y_{gt}^0 - y_{g,t-1}^0] = \lambda_t - \lambda_{t-1} $$
+#
+# เมื่อเพิ่มแนวโน้มเฉพาะรัฐ ข้อสมมติจะผ่อนลงเป็นกรณีที่การเปลี่ยนแปลงของแต่ละรัฐต่างกันได้ด้วยค่าคงที่ $\theta_g$ แต่ส่วนที่เบี่ยงเบนจากเส้นตรงของรัฐ ต้องไม่สัมพันธ์กับเวลาที่ยอมรับข้อยกเว้น นอกจากนี้ การยอมรับข้อยกเว้นในรัฐหนึ่งต้องไม่กระทบธุรกิจ THS ในรัฐอื่นตามข้อสมมติ SUTVA และนายจ้างต้องไม่ปรับการจ้างงานล่วงหน้าก่อนที่รัฐจะยอมรับข้อยกเว้น
+#
+# การคำนวณ standard error ใช้ข้อสมมติว่า ค่าคลาดเคลื่อนของรัฐเดียวกันสัมพันธ์กันข้ามปีได้โดยไม่จำกัดรูปแบบ แต่เป็นอิสระระหว่างรัฐ การจัดกลุ่มตามรัฐมีความจำเป็น เพราะทั้งผลลัพธ์และสถานะของข้อยกเว้นมีความต่อเนื่องสูงในแต่ละรัฐ standard error แบบทั่วไปจึงมักต่ำเกินไป
+#
+# ### 3.3 การคำนวณ standard error แบบ cluster
+#
+# ความแปรปรวนร่วมที่ใช้คือ
+#
+# $$ \hat{V} = \frac{G}{G-1} \cdot \frac{N-1}{N-K} (X'X)^{-1} \left( \sum_{g=1}^{G} X_g' \hat{\varepsilon}_g \hat{\varepsilon}_g' X_g \right) (X'X)^{-1} $$
+#
+# โดย $G = 50$ คือจำนวนรัฐ $N = 850$ คือจำนวนค่าสังเกต และ $K$ คือจำนวนพารามิเตอร์ทั้งหมด รวมค่าคงที่ ตัวแปรหุ่น และแนวโน้มเฉพาะรัฐ เช่นเดียวกับคำสั่ง `reg ..., cluster(state)` ค่า p และช่วงความเชื่อมั่นใช้การแจกแจง $t$ ที่มีองศาเสรี (degrees of freedom) เท่ากับ $G - 1 = 49$
+#
+# standard error แบบ cluster ของตัวแปรหุ่นรายรัฐไม่สะท้อนความไม่แน่นอนของผลคงที่รายรัฐ เพราะตัวแปรหุ่นแต่ละตัวอาศัยข้อมูลจากรัฐเดียว ซึ่งเป็น cluster เดียว และ OLS ทำให้ผลรวมของ $\hat{\varepsilon}_{gt}$ ภายในแต่ละรัฐเท่ากับศูนย์ ฟังก์ชันด้านล่างจึงรายงานเฉพาะตัวแปรที่สนใจ
+#
+# นอกจากนี้ เมทริกซ์ตรงกลางมี rank ไม่เกิน $G - 1 = 49$ ขณะที่ $K$ มีค่าตั้งแต่ 67 ขึ้นไป การทดสอบสมมติฐานร่วมจึงมีจำนวนเงื่อนไขได้ไม่เกิน 49 ข้อ แต่ข้อจำกัดนี้ไม่กระทบการทดสอบสัมประสิทธิ์รายตัวของข้อยกเว้น
+#
+# ### 3.4 คำสั่งที่ใช้
+#
+# | การวิเคราะห์ | Stata | Python |
+# | --- | --- | --- |
+# | แนวโน้มเวลา | `gen t = year - 78` | `df["t"] = df["year"] - 78` |
+# | คอลัมน์เลขคี่ | `reg lstateths mico i.year i.state, cluster(state)` แล้ว `est store col_1` | `did_regression(df, ["mico"])` |
+# | คอลัมน์เลขคู่ | `reg lstateths mico i.year i.state state#c.t, cluster(state)` แล้ว `est store col_2` | `did_regression(df, ["mico"], trends=True)` |
+# | ตารางสรุป | `est tab col_*, keep(mico) star(0.1 0.05 0.01) stat(r2)` | รวมผลจากฟังก์ชันด้วย pandas |
+#
+# คำสั่ง Stata ในตารางแสดงเฉพาะคอลัมน์ 1 และ 2 สำหรับคอลัมน์ 3 ถึง 8 ให้ประมาณและเก็บผลด้วย `est store` เช่นเดียวกัน แล้วใช้ `keep(mico mppa mgfa)` เพื่อแสดงข้อยกเว้นครบ 3 ประเภท
+
+# %%
+df["t"] = df["year"] - 78
+
+
+def did_regression(data, treatments, trends=False, controls=()):
+    """OLS ที่มีผลคงที่ของรัฐและปี พร้อม cluster standard error ตามรัฐ แบบเดียวกับ reg ..., cluster(state)"""
+    shown = list(treatments) + list(controls)
+    state = pd.get_dummies(data["state"], prefix="state", drop_first=True, dtype=float)
+    year = pd.get_dummies(data["year"], prefix="year", drop_first=True, dtype=float)
+    parts = [data[shown].astype(float), year, state]
+    if trends:
+        # แนวโน้มของรัฐแรกเป็นกลุ่มอ้างอิง เพราะตัวแปรหุ่นของปีรวมแนวโน้มร่วมไว้แล้ว
+        parts.append(state.mul(data["t"], axis=0).add_suffix("_t"))
+    X = sm.add_constant(pd.concat(parts, axis=1))
+    fit = sm.OLS(data["lstateths"], X).fit(cov_type="cluster", cov_kwds={"groups": data["state"]}, use_t=True)
+
+    # เลือกเฉพาะส่วนของเมทริกซ์ความแปรปรวนร่วมที่เป็นของตัวแปรที่สนใจ
+    b = fit.params[shown]
+    se = pd.Series(np.sqrt(np.diag(fit.cov_params().loc[shown, shown])), index=shown)
+    dof = data["state"].nunique() - 1
+    crit = stats.t.ppf(0.975, dof)
+    table = pd.DataFrame({"coef": b, "se": se, "t": b / se, "p": 2 * stats.t.sf(np.abs(b / se), dof),
+                          "ci_low": b - crit * se, "ci_high": b + crit * se})
+    return {"table": table, "r2": fit.rsquared, "n": int(fit.nobs), "k": X.shape[1]}
+
+
+specs = {1: (["mico"], False), 2: (["mico"], True), 3: (["mppa"], False), 4: (["mppa"], True),
+         5: (["mgfa"], False), 6: (["mgfa"], True), 7: (EXCEPTIONS, False), 8: (EXCEPTIONS, True)}
+results = {col: did_regression(df, tv, trends=tr) for col, (tv, tr) in specs.items()}
+
+long = pd.concat({col: r["table"] for col, r in results.items()}, names=["column", "variable"])
+print("Dependent variable: log THS employment. Clustered by state, t(49) inference.")
+print(long.round(4).to_string())
+
+# %% [markdown]
+# ตารางต่อไปนี้จัดผลในรูปแบบเดียวกับ Table 3 บรรทัดแรกของตัวแปรแต่ละตัวคือสัมประสิทธิ์ บรรทัดที่ 2 ในวงเล็บคือ standard error เครื่องหมาย `*`, `**` และ `***` แสดงนัยสำคัญที่ระดับ 0.10, 0.05 และ 0.01 ตามลำดับ จากนั้นจึงเปรียบเทียบกับค่าที่ตีพิมพ์ใน Autor (2003) ซึ่งแสดงในสไลด์บรรยาย (ไฟล์ PDF) หน้า 21
+
+# %%
+NAMES = {"mico": "Implied contract", "mppa": "Public policy", "mgfa": "Good faith"}
+
+
+def stars(p):
+    return "***" if p < 0.01 else "**" if p < 0.05 else "*" if p < 0.10 else ""
+
+
+table3 = {}
+for col, r in results.items():
+    cells = {}
+    for v in EXCEPTIONS:
+        has = v in r["table"].index
+        cells[NAMES[v]] = f"{r['table'].loc[v, 'coef']:.3f}{stars(r['table'].loc[v, 'p'])}" if has else ""
+        cells[f"  se({v})"] = f"({r['table'].loc[v, 'se']:.3f})" if has else ""
+    cells["State and year dummies"] = "Yes"
+    cells["State x time trends"] = "Yes" if specs[col][1] else "No"
+    cells["R2"] = f"{r['r2']:.3f}"
+    cells["N"] = str(r["n"])
+    cells["K (all parameters)"] = str(r["k"])
+    table3[f"({col})"] = cells
+print(pd.DataFrame(table3).to_string())
+print(f"R2 of column 4 with 6 decimals: {results[4]['r2']:.6f}")
+
+# (สัมประสิทธิ์, standard error) ที่ตีพิมพ์ใน Table 3 ของ Autor (2003) ซึ่งแสดงในสไลด์บรรยาย (ไฟล์ PDF) หน้า 21
+published = {
+    (1, "mico"): (.112, .099), (2, "mico"): (.136, .063), (3, "mppa"): (.135, .092), (4, "mppa"): (-.026, .060),
+    (5, "mgfa"): (.106, .113), (6, "mgfa"): (-.071, .095),
+    (7, "mico"): (.096, .099), (7, "mppa"): (.126, .094), (7, "mgfa"): (.100, .113),
+    (8, "mico"): (.137, .062), (8, "mppa"): (-.023, .058), (8, "mgfa"): (-.079, .093),
+}
+gap = max(max(abs(long.loc[key, "coef"] - b), abs(long.loc[key, "se"] - s)) for key, (b, s) in published.items())
+print()
+print(f"Largest gap from the published coefficients and standard errors: {gap:.4f}")
+
+# %% [markdown]
+# ### 3.5 การอ่านผล
+#
+# ค่าประมาณและ standard error ทั้ง 12 คู่ต่างจากค่าที่ตีพิมพ์ไม่เกิน 0.0005 ซึ่งเป็นขนาดของการปัดทศนิยม 3 ตำแหน่ง ค่า R² ที่ทศนิยม 3 ตำแหน่งตรงกันทุกคอลัมน์ ยกเว้นคอลัมน์ 4 ซึ่งคำนวณได้ 0.987485 และแสดงในตารางเป็น 0.987 ขณะที่ค่าที่ตีพิมพ์คือ 0.988 ในตารางผลแบบละเอียด คอลัมน์ `coef` คือ $\hat{\rho}$ ในหน่วย log คอลัมน์ `t` และ `p` ใช้ทดสอบสมมติฐานว่า $\rho = 0$ และคอลัมน์ `ci_low` กับ `ci_high` คือขอบเขตของช่วงความเชื่อมั่นร้อยละ 95
+#
+# เนื่องจากตัวแปรตามอยู่ในรูป log การแปลงสัมประสิทธิ์ของตัวแปรหุ่นเป็นร้อยละใช้สูตร
+#
+# $$ \%\Delta = 100 \, (\exp(\hat{\rho}) - 1) $$
+#
+# เซลล์ต่อไปนี้คำนวณร้อยละของการเปลี่ยนแปลงและช่วงความเชื่อมั่น โดยแปลงขอบของช่วงด้วยสูตรเดียวกัน พร้อมทั้งแสดงแผนภาพเปรียบเทียบแบบจำลองที่ไม่มีและมีแนวโน้มเฉพาะรัฐ
+
+# %%
+pct = 100 * (np.exp(long[["coef", "ci_low", "ci_high"]]) - 1)
+pct.columns = ["percent change", "95% low", "95% high"]
+print("Implied percentage change in THS employment, 100*(exp(b) - 1)")
+print(pct.round(1).to_string())
+
+fig, axes = plt.subplots(1, 3, figsize=(11, 4), sharey=True)
+panels = {"mico": [1, 2, 7, 8], "mppa": [3, 4, 7, 8], "mgfa": [5, 6, 7, 8]}
+for ax, (v, cols) in zip(axes, panels.items()):
+    for i, col in enumerate(cols):
+        row = long.loc[(col, v)]
+        has_trend = specs[col][1]
+        ax.errorbar(i, row["coef"], yerr=[[row["coef"] - row["ci_low"]], [row["ci_high"] - row["coef"]]],
+                    fmt="s" if has_trend else "o", color="#a23b3b" if has_trend else "#1f4e79", capsize=4,
+                    label="With state trends" if has_trend else "Without state trends")
+    ax.axhline(0, color="black", linewidth=0.6)
+    ax.set_xticks(range(len(cols)))
+    ax.set_xticklabels([f"({c})" for c in cols])
+    ax.set_xlim(-0.5, len(cols) - 0.5)
+    ax.set_xlabel("Column of Table 3")
+    ax.set_title(NAMES[v])
+axes[0].set_ylabel("Coefficient and 95% CI (log points)")
+handles, labels = axes[0].get_legend_handles_labels()
+fig.legend(handles[:2], labels[:2], loc="lower center", ncol=2, frameon=False)
+fig.tight_layout(rect=(0, 0.07, 1, 1))
+plt.show()
+
+# %% [markdown]
+# ### 3.6 การตีความผล
+#
+# แผนภาพข้างต้นแสดงสัมประสิทธิ์ด้วยจุด และแสดงช่วงความเชื่อมั่นร้อยละ 95 ด้วยเส้นแนวตั้ง วงกลมแทนแบบจำลองที่ไม่มีแนวโน้มเฉพาะรัฐ และสี่เหลี่ยมแทนแบบจำลองที่มีแนวโน้มเฉพาะรัฐ หากเส้นแนวตั้งตัดผ่านเส้นศูนย์ สัมประสิทธิ์นั้นไม่มีนัยสำคัญที่ระดับ 0.05 ช่วงความเชื่อมั่นที่ไม่ครอบคลุมศูนย์มีเพียงกรณี implied contract ในคอลัมน์ 2 และ 8
+#
+# ข้อยกเว้น implied contract มีสัมประสิทธิ์เป็นบวกในทั้ง 4 คอลัมน์ที่มีตัวแปรนี้ คือ 0.112, 0.136, 0.096 และ 0.137 ค่าประมาณสูงขึ้นเมื่อเพิ่มแนวโน้มเฉพาะรัฐ และนัยสำคัญทางสถิติไม่เหมือนกัน แบบจำลองที่ไม่มีแนวโน้มเฉพาะรัฐให้ค่า p เท่ากับ 0.262 ในคอลัมน์ 1 และ 0.338 ในคอลัมน์ 7 จึงไม่สามารถปฏิเสธสมมติฐานว่าผลเป็นศูนย์ได้ เมื่อเพิ่มแนวโน้มเฉพาะรัฐ ค่า p เท่ากับ 0.036 ในคอลัมน์ 2 และ 0.031 ในคอลัมน์ 8 ผลจึงมีนัยสำคัญที่ระดับ 0.05 ความแตกต่างของนัยสำคัญมาจากทั้งค่าประมาณที่สูงขึ้นและ standard error ที่ต่ำลง โดย standard error ลดจากประมาณ 0.099 เหลือประมาณ 0.062 ถึง 0.063 เนื่องจากแนวโน้มเฉพาะรัฐอธิบายความผันแปรของ log การจ้างงาน THS ที่เหลืออยู่ได้มาก
+#
+# ค่าประมาณในคอลัมน์ 1 มีเครื่องหมายตรงข้ามกับค่า -0.113 ในส่วนที่ 1 เนื่องจากการคำนวณทั้ง 2 แบบใช้ข้อมูลต่างกัน ส่วนที่ 1 เปรียบเทียบเฉพาะปี 1979 กับ 1995 และใช้รัฐที่ไม่เคยยอมรับข้อยกเว้นเพียง 8 รัฐเป็นกลุ่มควบคุม ส่วนคอลัมน์ 1 ใช้ข้อมูลทั้ง 50 รัฐและ 17 ปี รวมทั้งใช้ความแตกต่างของปีที่แต่ละรัฐเริ่มยอมรับข้อยกเว้น ทั้งนี้ ช่วงความเชื่อมั่นของส่วนที่ 1 กว้างมากและครอบคลุมค่า 0.112 ไว้ด้วย ความแตกต่างของเครื่องหมายจึงยังไม่ใช่หลักฐานว่าผลทั้ง 2 ส่วนขัดแย้งกัน
+#
+# ในเชิงเศรษฐศาสตร์ คอลัมน์ 8 ชี้ว่า การยอมรับข้อยกเว้น implied contract สัมพันธ์กับการจ้างงาน THS ที่สูงขึ้นประมาณร้อยละ 14.7 โดยมีช่วงความเชื่อมั่นร้อยละ 95 ตั้งแต่ประมาณร้อยละ 1.3 ถึง 29.9 ขนาดของผลจึงยังมีความไม่แน่นอนสูง ทิศทางของผลสอดคล้องกับสมมติฐานว่า นายจ้างใช้บริการแรงงานชั่วคราว เพื่อลดความเสี่ยงจากการถูกฟ้องร้องเรื่องการเลิกจ้าง อย่างไรก็ตาม แบบจำลองประมาณเฉพาะผลต่อการจ้างงาน THS มิได้ทดสอบกลไกดังกล่าวโดยตรง การอ่านค่านี้เป็นผลเชิงสาเหตุ ต้องอาศัยข้อสมมติแนวโน้มร่วม หลังควบคุมแนวโน้มเชิงเส้นของแต่ละรัฐ
+#
+# ข้อยกเว้น public policy และ good faith ไม่มีนัยสำคัญทางสถิติแม้ที่ระดับ 0.10 ในทุกคอลัมน์ ค่า p ต่ำที่สุดคือ 0.150 ในคอลัมน์ 3 สัมประสิทธิ์เปลี่ยนจากบวกเป็นลบเมื่อเพิ่มแนวโน้มเฉพาะรัฐ เช่น public policy เปลี่ยนจาก 0.135 เป็น -0.026 สไลด์บรรยายจึงระบุว่าผลของข้อยกเว้น 2 ประเภทนี้ไม่คงที่เมื่อเปลี่ยนแบบจำลอง ทั้งนี้ ช่วงความเชื่อมั่นของทุกคอลัมน์รวมทั้งค่าบวกและค่าลบ ข้อมูลจึงยังไม่เพียงพอที่จะระบุทิศทางของผล และไม่ควรสรุปว่าข้อยกเว้นทั้ง 2 ประเภทไม่มีผล นอกจากนี้ การเปลี่ยนเครื่องหมายเพียงอย่างเดียวไม่เพียงพอที่จะสรุปว่า รัฐที่ยอมรับข้อยกเว้นมีแนวโน้มต่างจากรัฐอื่นมาก่อน
+#
+# ### 3.7 ข้อสมมติแนวโน้มร่วมกับแนวโน้มเฉพาะรัฐ
+#
+# การเพิ่มแนวโน้มเฉพาะรัฐเป็นการตรวจสอบความอ่อนไหวของผล (robustness check) หากแนวโน้มของรัฐสัมพันธ์กับการยอมรับข้อยกเว้น ค่าประมาณจะเปลี่ยนไปเมื่อควบคุมแนวโน้ม กรณี implied contract ค่าประมาณไม่ลดลงเมื่อเพิ่มแนวโน้มเฉพาะรัฐ แต่เพิ่มจาก 0.112 เป็น 0.136 และจาก 0.096 เป็น 0.137 จึงไม่พบสัญญาณว่าแนวโน้มเชิงเส้นที่ต่างกันเป็นที่มาของค่าประมาณบวก ผลนี้สนับสนุนความน่าเชื่อถือของแบบจำลอง แต่ไม่ใช่ข้อพิสูจน์ว่าข้อสมมติแนวโน้มร่วมเป็นจริง เพราะรัฐอาจมีแนวโน้มที่ไม่เป็นเส้นตรง หรือมีเหตุการณ์อื่นเกิดขึ้นพร้อมกับการยอมรับข้อยกเว้น
+#
+# ### 3.8 ข้อจำกัดและข้อผิดพลาดที่พบบ่อย
+#
+# ข้อจำกัดของแบบจำลองมี 4 ประการ ประการที่หนึ่งคือ แบบจำลองกำหนดให้ผลเท่ากันทุกรัฐและทุกปีหลังการยอมรับ หากผลเปลี่ยนตามเวลาหรือแตกต่างกันระหว่างรัฐ $\hat{\rho}$ จาก two-way fixed effects จะเป็นค่าเฉลี่ยถ่วงน้ำหนักที่บางน้ำหนักอาจติดลบ เพราะรัฐที่ยอมรับไปก่อนถูกใช้เป็นกลุ่มเปรียบเทียบของรัฐที่ยอมรับภายหลัง นอกจากนี้ ในคอลัมน์ 7 และ 8 ซึ่งมีข้อยกเว้น 3 ประเภทพร้อมกัน สัมประสิทธิ์ของข้อยกเว้นประเภทหนึ่งอาจรวมผลของอีก 2 ประเภทไว้ด้วย หากผลของข้อยกเว้นเหล่านั้นไม่เท่ากันทุกรัฐและทุกปี ประการที่สองคือ แนวโน้มเฉพาะรัฐอาจรวมผลของนโยบายบางส่วนไว้ด้วย หากผลค่อย ๆ เพิ่มขึ้นหลังการยอมรับ ประการที่สามคือ มีรัฐที่ยกเลิกข้อยกเว้นประเภทละ 1 รัฐ ซึ่งต่างจากนิยามของ $D_{gt}$ ในสไลด์ที่คงค่าเป็น 1 หลังเริ่มใช้ ประการที่สี่คือ การอนุมานแบบ cluster อาศัยจำนวนกลุ่มที่มากพอ และความแม่นยำยังขึ้นกับจำนวนรัฐที่สถานะเปลี่ยน ซึ่งมีเพียง 11 รัฐในกรณี good faith
+#
+# ข้อผิดพลาดที่พบบ่อยคือ การตัดสินจากเครื่องหมายหรือขนาดของสัมประสิทธิ์โดยไม่พิจารณา standard error การสรุปว่าไม่มีผลจากการที่ไม่สามารถปฏิเสธสมมติฐานหลัก และการใช้ standard error แบบทั่วไปกับข้อมูลที่ค่าคลาดเคลื่อนสัมพันธ์กันข้ามปี
+#
+# ### 3.9 แบบจำลอง event study
+#
+# แบบจำลอง event study แยกผลของนโยบายตามจำนวนปีก่อนและหลังการยอมรับข้อยกเว้น จึงให้ข้อมูล 2 ส่วนที่ Table 3 ไม่แสดง ส่วนแรกคือ ความแตกต่างระหว่างรัฐในช่วงก่อนการยอมรับ ซึ่งใช้ประเมินความสมเหตุสมผลของข้อสมมติแนวโน้มร่วม ส่วนที่ 2 คือ การเปลี่ยนแปลงของผลตามเวลาหลังการยอมรับ สมการคือ
+#
+# $$ y_{gt} = \gamma_g + \lambda_t + \sum_{k \in \{-2,-1,0,1,2,3\}} \delta_k \, 1[t - t_g^* = k] + \delta_{4+} \, 1[t - t_g^* \geq 4] + \varepsilon_{gt} $$
+#
+# โดย $t_g^*$ คือปีที่รัฐ $g$ เริ่มยอมรับข้อยกเว้น implied contract และ $k$ คือจำนวนปีนับจากปีนั้น ไฟล์ข้อมูลมีตัวแปรหุ่นชุดนี้อยู่แล้ว ได้แก่ `admico_2` และ `admico_1` สำหรับ 2 ปีและ 1 ปีก่อนการยอมรับ (lead) `admico0` สำหรับปีที่ยอมรับ `admico1` ถึง `admico3` สำหรับ 1 ถึง 3 ปีหลังการยอมรับ (lag) และ `mico4` สำหรับปีที่ 4 เป็นต้นไป ช่วงอ้างอิงคือ 3 ปีขึ้นไปก่อนการยอมรับ สมการ event study ที่พบทั่วไปมักใช้ปีที่ $k = -1$ เป็นช่วงอ้างอิง การเลือกช่วงอ้างอิงเปลี่ยนระดับของสัมประสิทธิ์ทุกตัวด้วยค่าคงที่เดียวกัน แต่ไม่เปลี่ยนความแตกต่างระหว่างช่วงเวลา
+#
+# แบบจำลองนี้ใช้ข้อสมมติเดียวกับหัวข้อ 3.2 และกำหนดให้ผลที่ระยะเวลา $k$ เดียวกันเท่ากันในทุกรัฐ ตัวอย่างนี้ไม่รวมรัฐที่ยกเลิกข้อยกเว้น implied contract ในภายหลัง เพราะตัวแปรหุ่นข้างต้นไม่ได้แยกช่วงหลังการยกเลิกออกจากช่วงที่ข้อยกเว้นยังมีผล
+#
+# | แบบจำลอง | Stata | Python |
+# | --- | --- | --- |
+# | ตัดรัฐที่ยกเลิก | `drop if state == 43` | `df[~df["state"].isin(reversed_states)]` |
+# | ไม่มีแนวโน้มเฉพาะรัฐ | `reg lstateths admico_2 admico_1 admico0 admico1 admico2 admico3 mico4 i.year i.state, cluster(state)` | `did_regression(event_df, EVENT_VARS)` |
+# | มีแนวโน้มเฉพาะรัฐ | คำสั่งข้างต้นที่เพิ่ม `state#c.t` | `did_regression(event_df, EVENT_VARS, trends=True)` |
+#
+# คำสั่ง `drop` ตัดข้อมูลของรัฐ 1 รัฐออก ดังนั้น เมื่อจบหัวข้อนี้แล้วต้องโหลดข้อมูลใหม่ด้วยคำสั่ง `use "Chap 8 autor-jole-2003-edited.dta", clear` ก่อนใช้คำสั่งของส่วนที่ 4 และส่วนที่ 5
+
+# %%
+EVENT_VARS = ["admico_2", "admico_1", "admico0", "admico1", "admico2", "admico3", "mico4"]
+EVENT_LABELS = ["-2", "-1", "0", "1", "2", "3", "4+"]
+
+# ตัดรัฐที่ยกเลิกข้อยกเว้น implied contract ในภายหลัง
+w = df.pivot(index="state", columns="year", values="mico")
+reversed_states = w.index[(w.diff(axis=1) < 0).any(axis=1)]
+event_df = df[~df["state"].isin(reversed_states)].reset_index(drop=True)
+print("Excluded state codes:", list(reversed_states), " States used:", event_df["state"].nunique())
+
+event_results = {
+    "Without state trends": did_regression(event_df, EVENT_VARS)["table"],
+    "With state trends": did_regression(event_df, EVENT_VARS, trends=True)["table"],
+}
+for name, table in event_results.items():
+    print()
+    print(f"Event study, implied contract: {name}")
+    print(table.round(4).to_string())
+
+fig, ax = plt.subplots(figsize=(8, 4.5))
+for shift, marker, color, (name, table) in zip([-0.1, 0.1], ["o", "s"], ["#1f4e79", "#a23b3b"], event_results.items()):
+    ax.errorbar(np.arange(len(EVENT_VARS)) + shift, table["coef"],
+                yerr=[table["coef"] - table["ci_low"], table["ci_high"] - table["coef"]],
+                fmt=marker, color=color, capsize=4, label=name)
+ax.axhline(0, color="black", linewidth=0.6)
+ax.axvline(1.5, color="gray", linestyle=":", linewidth=1)
+ax.set_xticks(range(len(EVENT_VARS)))
+ax.set_xticklabels(EVENT_LABELS)
+ax.set_xlabel("Years relative to adoption of the implied contract exception")
+ax.set_ylabel("Coefficient and 95% CI (log units)")
+ax.set_title("Event study of log THS employment (reference: 3 or more years before adoption)")
+ax.legend(frameon=False)
+fig.tight_layout()
+plt.show()
+
+# %% [markdown]
+# ### 3.10 การอ่านผลและข้อจำกัดของ event study
+#
+# แต่ละจุดในแผนภาพคือ $\hat{\delta}_k$ เส้นแนวตั้งคือช่วงความเชื่อมั่นร้อยละ 95 และเส้นประแนวตั้งแบ่งช่วงก่อนกับช่วงตั้งแต่ปีที่ยอมรับข้อยกเว้น สัมประสิทธิ์ของ 2 ปีก่อนการยอมรับอยู่ใกล้ศูนย์ แบบจำลองที่ไม่มีแนวโน้มเฉพาะรัฐให้ค่า -0.023 ทั้ง 2 ปี และแบบจำลองที่มีแนวโน้มให้ค่า -0.010 และ 0.010 โดยไม่มีค่าใดมีนัยสำคัญทางสถิติ ผลนี้จึงไม่พบสัญญาณว่าการจ้างงาน THS ของรัฐที่ยอมรับข้อยกเว้นเปลี่ยนแปลงต่างจากรัฐอื่นในช่วงก่อนการยอมรับ
+#
+# สัมประสิทธิ์ตั้งแต่ปีที่ยอมรับเป็นต้นไปมีค่าเป็นบวกทุกตัว อยู่ระหว่าง 0.056 ถึง 0.140 ในแบบจำลองที่ไม่มีแนวโน้ม และระหว่าง 0.131 ถึง 0.233 ในแบบจำลองที่มีแนวโน้ม ทิศทางสอดคล้องกับ Table 3 อย่างไรก็ตาม ไม่มีค่าใดมีนัยสำคัญที่ระดับ 0.05 ค่า p ต่ำที่สุดคือ 0.068 สำหรับปีที่ 2 หลังการยอมรับในแบบจำลองที่มีแนวโน้ม เมื่อแยกผลตามระยะเวลาและตัดรัฐที่ยกเลิกข้อยกเว้นออก ค่าประมาณตั้งแต่ปีที่ยอมรับเป็นต้นไปมีความไม่แน่นอนสูงขึ้นในตัวอย่างนี้ โดย standard error ทุกตัวสูงกว่าคอลัมน์ 1 ของ Table 3 ในแบบจำลองที่ไม่มีแนวโน้ม และสูงกว่าคอลัมน์ 2 ในแบบจำลองที่มีแนวโน้ม
+#
+# การที่สัมประสิทธิ์ก่อนการยอมรับไม่มีนัยสำคัญไม่ใช่ข้อพิสูจน์ว่าข้อสมมติแนวโน้มร่วมเป็นจริง เพราะช่วงความเชื่อมั่นกว้างประมาณ -0.19 ถึง 0.15 จึงไม่สามารถตัดความแตกต่างขนาดปานกลางออกไปได้ นอกจากนี้ หากผลของนโยบายแตกต่างกันระหว่างรัฐที่ยอมรับในปีต่างกัน สัมประสิทธิ์ก่อนการยอมรับจาก two-way fixed effects อาจรวมผลของช่วงเวลาอื่นไว้ด้วย
+
+# %% [markdown]
+# ## ส่วนที่ 4 การประมาณค่าด้วย within transformation
+#
+# ### 4.1 แนวคิดและข้อสมมติ
+#
+# เมื่อข้อมูลมีหน่วยจำนวนมาก การสร้างตัวแปรหุ่นทุกหน่วยใช้หน่วยความจำสูง วิธี within transformation จึงขจัดผลคงที่ของหน่วยก่อนการประมาณค่า โดยลบค่าเฉลี่ยตามเวลาของแต่ละรัฐออกจากตัวแปรทุกตัว
+#
+# $$ \ddot{y}_{gt} = y_{gt} - \bar{y}_{g}, \qquad \ddot{D}_{gt} = D_{gt} - \bar{D}_{g} $$
+#
+# แล้วจึงถดถอย $\ddot{y}_{gt}$ บน $\ddot{D}_{gt}$ และตัวแปรหุ่นของปีที่ลบค่าเฉลี่ยแล้วเช่นกัน สัมประสิทธิ์ที่ได้เท่ากับการใช้ตัวแปรหุ่นทุกประการ และใช้ข้อสมมติเดียวกับส่วนที่ 3
+#
+# ### 4.2 คำสั่งที่ใช้
+#
+# | การวิเคราะห์ | Stata | Python |
+# | --- | --- | --- |
+# | ตัวแปรหุ่น | `reg lstateths mico i.year i.state, cluster(state)` | `did_regression(df, ["mico"])` |
+# | within | `xtset state year` แล้ว `xtreg lstateths mico i.year, fe cluster(state)` | `PanelOLS(y, X, entity_effects=True).fit(cov_type="clustered", cluster_entity=True, group_debias=True)` |
+
+# %%
+panel = df.set_index(["state", "year"])
+year_dummies = pd.get_dummies(df["year"], prefix="year", drop_first=True, dtype=float).set_index(panel.index)
+rows = {}
+for name, tv in {"(1) mico": ["mico"], "(3) mppa": ["mppa"], "(5) mgfa": ["mgfa"]}.items():
+    X = sm.add_constant(pd.concat([panel[tv].astype(float), year_dummies], axis=1))
+    within = PanelOLS(panel["lstateths"], X, entity_effects=True).fit(
+        cov_type="clustered", cluster_entity=True, group_debias=True)
+    dummy = did_regression(df, tv)["table"].iloc[0]
+    rows[name] = {"dummies: coef": dummy["coef"], "within: coef": within.params[tv[0]],
+                  "dummies: se": dummy["se"], "within: se": within.std_errors[tv[0]]}
+print(pd.DataFrame(rows).T.round(4).to_string())
+
+# %% [markdown]
+# ### 4.3 การอ่านผล การตีความ และข้อจำกัด
+#
+# คอลัมน์ที่ขึ้นต้นด้วย dummies มาจากแบบจำลองที่ใช้ตัวแปรหุ่น และคอลัมน์ที่ขึ้นต้นด้วย within มาจาก `PanelOLS` สัมประสิทธิ์จากทั้ง 2 วิธีเท่ากันทุกแถว แต่ standard error จาก within ต่ำกว่าเล็กน้อย เช่น คอลัมน์ 1 เท่ากับ 0.0958 เทียบกับ 0.0987 ความแตกต่างนี้เกิดจากการนับ $K$ คำสั่ง `reg` นับตัวแปรหุ่นของรัฐทั้ง 49 ตัว ส่วน `xtreg, fe` และ `PanelOLS` ไม่นับ เพราะผลคงที่ของรัฐซ้อนอยู่ใน cluster เดียวกัน ความแตกต่างนี้เป็นเรื่องของตัวปรับสำหรับตัวอย่างขนาดเล็ก และไม่เปลี่ยนข้อสรุปของตัวอย่างนี้ ข้อผิดพลาดที่พบบ่อยคือ การเข้าใจว่าผลจาก 2 คำสั่งขัดแย้งกัน การรายงานผลจึงควรระบุคำสั่งและวิธีคำนวณ standard error ที่ใช้ ข้อจำกัดของวิธีนี้คือ ตัวแปรที่คงที่ตามเวลาของแต่ละรัฐมีค่าเป็นศูนย์หลังลบค่าเฉลี่ย จึงไม่สามารถประมาณสัมประสิทธิ์ของตัวแปรดังกล่าวได้
+
+# %% [markdown]
+# ## ส่วนที่ 5 DID ที่มีตัวแปรควบคุม
+#
+# ### 5.1 แนวคิดและแบบจำลอง
+#
+# ตัวแปรควบคุมมีบทบาท 2 ด้านในแบบจำลอง DID ด้านที่ 1 คือ ลดความผันแปรที่อธิบายไม่ได้ ซึ่งอาจทำให้ standard error ลดลง ด้านที่ 2 คือ ทำให้ข้อสมมติแนวโน้มร่วมมีความเป็นไปได้มากขึ้น เพราะข้อสมมติเปลี่ยนเป็นแนวโน้มร่วมภายใต้เงื่อนไขของตัวแปรควบคุม
+#
+# กรณีที่ตัวแปรควบคุมเปลี่ยนตามเวลา สมการที่ (8) ของ Autor (2003) ในสไลด์บรรยาย (ไฟล์ PDF) หน้า 20 เขียนได้ดังนี้
+#
+# $$ \ln(THS_{jt}) = \alpha + \delta (Common\ Law\ Exception_{jt}) + \lambda (\ln Nonfarm\ Emp_{jt}) + \zeta (Lab\ Force\ Demographics_{jt}) + \mu_j + \tau_t + \epsilon_{jt} $$
+#
+# โดย $j$ คือรัฐ $\delta$ คือผลของข้อยกเว้น ซึ่งตรงกับ $\rho$ ในส่วนที่ 3 $\lambda$ คือสัมประสิทธิ์ของ log การจ้างงาน $\zeta$ คือสัมประสิทธิ์ของตัวแปรลักษณะแรงงาน $\mu_j$ คือผลคงที่ของรัฐ $\tau_t$ คือผลคงที่ของปี และ $\epsilon_{jt}$ คือค่าคลาดเคลื่อน สัญลักษณ์ชุดนี้เป็นไปตามสมการในสไลด์ ความหมายของ $\delta$ และ $\lambda$ จึงต่างจากสมการในส่วนที่ 1 และส่วนที่ 3 ทั้งนี้ การประมาณค่าใช้ตัวแปร `lnemp` ในไฟล์ข้อมูลเป็น log ของการจ้างงาน
+#
+# กรณีที่ตัวแปรควบคุม $x_g$ คงที่ตามเวลา ผลคงที่ของรัฐควบคุม $x_g$ ไว้แล้ว จึงไม่สามารถประมาณสัมประสิทธิ์ของ $x_g$ แยกออกมาได้ แบบจำลองต้องใช้ interaction ระหว่าง $x_g$ กับเวลา และหากต้องการให้ผลของนโยบายต่างกันตาม $x_g$ ให้เพิ่ม interaction กับ $D_{gt}$
+#
+# $$ y_{gt} = \gamma_g + \lambda_t + D_{gt}\rho + (x_g \times t)\beta_0 + (x_g \times D_{gt})\beta_1 + \varepsilon_{gt} $$
+#
+# โดย $\beta_0$ คือความแตกต่างของแนวโน้มเวลาตามลักษณะ $x_g$ และ $\beta_1$ คือความแตกต่างของผลของนโยบายตามลักษณะ $x_g$ ผลของนโยบายสำหรับรัฐที่มีลักษณะ $x_g$ คือ $\rho + x_g \beta_1$ เมื่อลบค่าเฉลี่ยข้ามรัฐออกจาก $x_g$ แล้ว $\rho$ คือผลที่ค่าเฉลี่ยของ $x_g$
+#
+# ### 5.2 ข้อสมมติ
+#
+# ข้อสมมติแนวโน้มร่วมเปลี่ยนเป็นแบบมีเงื่อนไข กล่าวคือ รัฐที่มีตัวแปรควบคุมเหมือนกันจะมีการเปลี่ยนแปลงของผลลัพธ์เท่ากัน หากไม่มีข้อยกเว้น นอกจากนี้ ตัวแปรควบคุมต้องไม่ได้รับผลจากนโยบาย มิฉะนั้นการควบคุมจะตัดผลบางส่วนของนโยบายออกไป ตัวแปร `lnemp` อาจมีปัญหานี้ หากข้อยกเว้นกระทบการจ้างงานรวมของรัฐ
+#
+# ### 5.3 คำสั่งที่ใช้
+#
+# แบบจำลอง A และ B เพิ่ม `lnemp` และตัวแปรลักษณะแรงงาน 10 ตัว แบบจำลอง C และ D ใช้สัดส่วนแรงงานที่จบระดับวิทยาลัยขึ้นไปในปี 1979 เป็น $x_g$ โดยมีหน่วยเป็นจุดร้อยละ (percentage point) และลบค่าเฉลี่ยข้ามรัฐแล้ว ค่าของปี 1979 เป็นค่าก่อนนโยบายสำหรับรัฐที่ยอมรับข้อยกเว้นหลังจากปีนั้น แต่ไม่ใช่สำหรับ 7 รัฐที่มีข้อยกเว้น implied contract อยู่แล้วในปี 1979
+#
+# | แบบจำลอง | Stata | Python |
+# | --- | --- | --- |
+# | A | `reg lstateths mico lnemp hsg-a55up i.year i.state, cluster(state)` | `did_regression(df, ["mico"], controls=CONTROLS)` |
+# | B | `reg lstateths mico lnemp hsg-a55up i.year i.state state#c.t, cluster(state)` | `did_regression(df, ["mico"], trends=True, controls=CONTROLS)` |
+# | C | `reg lstateths mico c.x79#c.t i.year i.state, cluster(state)` | `did_regression(df, ["mico"], controls=["x79_t"])` |
+# | D | `reg lstateths mico c.x79#c.t c.x79#c.mico i.year i.state, cluster(state)` | `did_regression(df, ["mico"], controls=["x79_t", "x79_mico"])` |
+#
+# คำสั่ง Stata ของแบบจำลอง B ต้องสร้างตัวแปร `t` ก่อน ส่วนแบบจำลอง C และ D ต้องสร้างทั้ง `t` และ `x79` ก่อน ดังนี้ ทั้งนี้ คำสั่ง `gen t` ใช้เฉพาะเมื่อยังไม่มีตัวแปร `t` ในข้อมูล หากสร้างไว้แล้วตามหัวข้อ 3.4 ให้ข้ามคำสั่งนี้
+#
+# ```stata
+# gen t = year - 78
+# bysort state (year): gen clp79 = 100*clp[1]
+# summarize clp79
+# gen x79 = clp79 - r(mean)
+# ```
+
+# %%
+DEMOGRAPHICS = ["hsg", "smc", "clp", "fem", "married", "marfem", "black", "other", "a1624", "a55up"]
+CONTROLS = ["lnemp"] + DEMOGRAPHICS
+
+# สัดส่วนแรงงานที่จบระดับวิทยาลัยขึ้นไปในปี 1979 ลบค่าเฉลี่ยข้ามรัฐ หน่วยเป็นจุดร้อยละ
+clp79 = df[df["year"] == 79].set_index("state")["clp"] * 100
+print(f"College share in 1979 (percent): mean {clp79.mean():.1f}, sd {clp79.std():.1f}")
+df["x79"] = df["state"].map(clp79 - clp79.mean())
+df["x79_t"] = df["x79"] * df["t"]
+df["x79_mico"] = df["x79"] * df["mico"]
+
+models = {
+    "A: controls": did_regression(df, ["mico"], controls=CONTROLS),
+    "B: controls + state trends": did_regression(df, ["mico"], trends=True, controls=CONTROLS),
+    "C: x79 trend": did_regression(df, ["mico"], controls=["x79_t"]),
+    "D: x79 trend + x79 by mico": did_regression(df, ["mico"], controls=["x79_t", "x79_mico"]),
+}
+base = {"Col 1: no controls": results[1], "Col 2: state trends": results[2]}
+summary = pd.DataFrame({name: {**r["table"].loc["mico"], "R2": r["r2"]} for name, r in {**base, **models}.items()}).T
+print()
+print("Coefficient on mico")
+print(summary.round(4).to_string())
+print()
+print("Model A: controls")
+print(models["A: controls"]["table"].drop(index="mico").round(4).to_string())
+print()
+print("Model D")
+print(models["D: x79 trend + x79 by mico"]["table"].round(4).to_string())
+
+# %% [markdown]
+# ### 5.4 การอ่านผลและการตีความ
+#
+# ตารางแรกเปรียบเทียบสัมประสิทธิ์ของ `mico` ระหว่างแบบจำลอง เมื่อเพิ่มตัวแปรควบคุมในแบบจำลอง A ค่าประมาณเท่ากับ 0.136 และ standard error ลดจาก 0.099 ในคอลัมน์ 1 เหลือ 0.075 ค่า p เท่ากับ 0.076 ผลจึงมีนัยสำคัญที่ระดับ 0.10 แต่ไม่ถึงระดับ 0.05 แบบจำลอง B ซึ่งเพิ่มแนวโน้มเฉพาะรัฐให้ค่าประมาณ 0.143 และค่า p เท่ากับ 0.017 ขนาดของผลในทุกแบบจำลองจึงยังอยู่ในช่วงใกล้เคียงกัน คือ 0.112 ถึง 0.143
+#
+# สัมประสิทธิ์ของ `lnemp` ในแบบจำลอง A เท่ากับ 2.011 หมายความว่า การจ้างงานรวมที่สูงขึ้นร้อยละ 1 สัมพันธ์กับการจ้างงาน THS ที่สูงขึ้นประมาณร้อยละ 2.0 เมื่อตัวแปรอื่นคงที่ ผลนี้สะท้อนว่าธุรกิจ THS เปลี่ยนแปลงมากกว่าการจ้างงานรวม ตัวแปรลักษณะแรงงานมีหน่วยเป็นสัดส่วนตั้งแต่ 0 ถึง 1 การอ่านผลจึงควรพิจารณาการเปลี่ยนแปลงครั้งละ 0.01 หรือ 1 จุดร้อยละ เช่น สัมประสิทธิ์ของ `hsg` เท่ากับ 5.642 หมายความว่า สัดส่วนแรงงานที่จบมัธยมศึกษาตอนปลายที่สูงขึ้น 1 จุดร้อยละ สัมพันธ์กับ log ของการจ้างงาน THS ที่สูงขึ้นประมาณ 0.056 เมื่อเทียบกับกลุ่มอ้างอิง คือแรงงานที่มีการศึกษาต่ำกว่ามัธยมศึกษาตอนปลาย ตัวแปร `smc` มีสัมประสิทธิ์เป็นบวกและมีนัยสำคัญที่ระดับ 0.01 ตัวแปร `black` มีสัมประสิทธิ์เป็นลบและมีนัยสำคัญที่ระดับ 0.05 ส่วนตัวแปรลักษณะแรงงานอื่นไม่มีนัยสำคัญที่ระดับ 0.10 ทั้งนี้ สัมประสิทธิ์ของตัวแปรควบคุมใช้อธิบายความสัมพันธ์เท่านั้น เพราะข้อสมมติของ DID มิได้รองรับการตีความตัวแปรเหล่านี้เป็นผลเชิงสาเหตุ
+#
+# แบบจำลอง C กำหนดให้แนวโน้มของการจ้างงาน THS ต่างกันได้ตามสัดส่วนแรงงานที่จบระดับวิทยาลัยขึ้นไปในปี 1979 สัมประสิทธิ์ของ `mico` เท่ากับ 0.119 และมีค่า p เท่ากับ 0.214 ซึ่งใกล้เคียงกับคอลัมน์ 1 ในแบบจำลอง D สัมประสิทธิ์ของ `x79_t` เท่ากับ -0.008 และมีนัยสำคัญที่ระดับ 0.01 กล่าวคือ สัดส่วนดังกล่าวที่สูงขึ้น 1 จุดร้อยละสัมพันธ์กับการเติบโตของการจ้างงาน THS ที่ต่ำลงประมาณ 0.008 ต่อปีในหน่วย log ผลนี้ชี้ว่าแนวโน้มของแต่ละรัฐสัมพันธ์กับระดับการศึกษาเริ่มต้น จึงมีเหตุผลที่จะควบคุมตัวแปรนี้
+#
+# ในแบบจำลอง D ค่า $\hat{\rho}$ เท่ากับ 0.117 คือผลสำหรับรัฐที่มีสัดส่วนแรงงานที่จบระดับวิทยาลัยขึ้นไปในปี 1979 เท่ากับค่าเฉลี่ย ซึ่งไม่มีนัยสำคัญทางสถิติ สัมประสิทธิ์ของ `x79_mico` เท่ากับ 0.042 และมีค่า p เท่ากับ 0.058 กล่าวคือ สัดส่วนที่สูงขึ้น 1 จุดร้อยละสัมพันธ์กับผลของข้อยกเว้นที่สูงขึ้น 0.042 ในหน่วย log เมื่อสัดส่วนดังกล่าวต่างกัน 1 ส่วนเบี่ยงเบนมาตรฐาน หรือ 3.2 จุดร้อยละ ผลของข้อยกเว้นจะต่างกันประมาณ 0.13 ในหน่วย log อย่างไรก็ตาม สัมประสิทธิ์นี้มีนัยสำคัญที่ระดับ 0.10 แต่ไม่ถึงระดับ 0.05 จึงเป็นเพียงข้อบ่งชี้เบื้องต้น
+#
+# ### 5.5 ข้อจำกัดและข้อผิดพลาดที่พบบ่อย
+#
+# การเลือก $x_g$ ในตัวอย่างนี้มีวัตถุประสงค์เพื่อแสดงวิธีคำนวณ การศึกษาจริงควรกำหนดตัวแปรจากทฤษฎีก่อนประมาณค่า เนื่องจากการทดสอบตัวแปรหลายตัวแล้วรายงานเฉพาะผลที่มีนัยสำคัญทำให้โอกาสพบนัยสำคัญโดยบังเอิญสูงขึ้น ข้อผิดพลาดที่พบบ่อยคือ การใส่ตัวแปรที่คงที่ตามเวลาโดยไม่มี interaction กับเวลา การอ่านสัมประสิทธิ์หลักของแบบจำลองที่มี interaction เป็นผลเฉลี่ยโดยไม่ได้ลบค่าเฉลี่ยของ $x_g$ และการควบคุมตัวแปรที่เป็นผลของนโยบาย
+
+# %% [markdown]
+# ## สรุปท้ายบท
+#
+# วิธี DID ประมาณผลของนโยบายจากผลต่างของการเปลี่ยนแปลงระหว่างกลุ่มทดลองกับกลุ่มควบคุม โดยขจัดความแตกต่างที่คงที่ตามเวลาและเหตุการณ์ที่กระทบทุกกลุ่มร่วมกัน การตีความเป็นผลเชิงสาเหตุต้องอาศัยข้อสมมติแนวโน้มร่วม ซึ่งทดสอบโดยตรงไม่ได้ ในกรณีที่มีหลายกลุ่มและหลายช่วงเวลา แบบจำลองใช้ผลคงที่ของหน่วยและเวลา และควรใช้ standard error ที่จัดกลุ่มตามหน่วยที่ได้รับนโยบาย
+#
+# การประยุกต์กับข้อมูลของ Autor (2003) พบว่า สัมประสิทธิ์ของข้อยกเว้น implied contract มีค่าเป็นบวกในทั้ง 4 คอลัมน์ของ Table 3 ที่มีตัวแปรนี้ แต่มีนัยสำคัญที่ระดับ 0.05 เฉพาะในแบบจำลองที่มีแนวโน้มเฉพาะรัฐ ซึ่งให้ค่าประมาณร้อยละ 14.5 ถึง 14.7 ส่วนข้อยกเว้น public policy และ good faith ไม่มีนัยสำคัญทางสถิติในคอลัมน์ใด ผลดังกล่าวสอดคล้องกับสมมติฐานว่า นายจ้างใช้แรงงานผ่านบริษัทบริการแรงงานชั่วคราว เพื่อลดความเสี่ยงจากการเลิกจ้าง แต่ข้อสรุปเชิงสาเหตุยังขึ้นกับข้อสมมติแนวโน้มร่วม และความเหมาะสมของแนวโน้มเชิงเส้นที่ใช้ควบคุม
+
+# %% [markdown]
+# ## แบบฝึกหัดท้ายบท
+#
+# 1. เปลี่ยน `LAST_YEAR` ในส่วนที่ 1 เป็น 87 แล้วคำนวณค่าประมาณ DID ใหม่ อธิบายว่าจำนวนรัฐในกลุ่มทดลอง ค่าประมาณ และ standard error เปลี่ยนไปอย่างไร และเหตุใดผลจึงขึ้นกับปีที่เลือก
+# 2. ประมาณแบบจำลองในคอลัมน์ 1 ด้วย standard error 3 แบบ คือ แบบทั่วไป แบบ HC1 และแบบ cluster ตามรัฐ เปรียบเทียบค่า p และอธิบายว่าข้อสมมติเรื่องค่าคลาดเคลื่อนของแต่ละแบบต่างกันอย่างไร
+# 3. สร้างตัวแปรจำนวนข้อยกเว้นที่มีผลในรัฐและปีนั้น จาก `mico + mppa + mgfa` แล้วใช้แทนตัวแปรหุ่นในแบบจำลองที่ไม่มีและมีแนวโน้มเฉพาะรัฐ ตีความสัมประสิทธิ์ และระบุข้อจำกัดของการกำหนดให้ข้อยกเว้นทุกประเภทมีผลเท่ากัน
+# 4. ตัดรัฐที่ยกเลิกข้อยกเว้น implied contract ในภายหลังออกจากตัวอย่าง แล้วประมาณคอลัมน์ 1 และ 2 ใหม่ อภิปรายว่าผลเปลี่ยนไปเพียงใด
+# 5. เพิ่มตัวแปรควบคุมชุด `CONTROLS` ในคอลัมน์ 7 และ 8 เปรียบเทียบสัมประสิทธิ์ของข้อยกเว้นทั้ง 3 ประเภทกับ Table 3 และอภิปรายว่า `lnemp` เป็นตัวแปรควบคุมที่เหมาะสมหรือไม่
+
+# %% [markdown]
+# ## เอกสารอ้างอิง
+#
+# Angrist, J. D., & Pischke, J.-S. (2009). *Mostly harmless econometrics: An empiricist's companion*. Princeton University Press.
+#
+# Autor, D. H. (2003). Outsourcing at will: The contribution of unjust dismissal doctrine to the growth of employment outsourcing. *Journal of Labor Economics, 21*(1), 1–42. https://doi.org/10.1086/344122
+#
+# Imbens, G. W., & Rubin, D. B. (2015). *Causal inference for statistics, social, and biomedical sciences: An introduction*. Cambridge University Press. https://doi.org/10.1017/CBO9781139025751

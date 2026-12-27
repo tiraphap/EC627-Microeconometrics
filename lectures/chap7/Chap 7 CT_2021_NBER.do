@@ -14,6 +14,17 @@
 *************************************************************************
 ** LPDENSITY: net install lpdensity, from(https://raw.githubusercontent.com/nppackages/lpdensity/master/stata) replace
 *************************************************************************
+** Community-contributed commands used in this file (remove the asterisk to install):
+**   rdrobust  : rdrobust, rdbwselect, rdplot
+**   rddensity : rddensity (requires lpdensity)
+**   rdlocrand : rdrandinf, rdwinselect
+* net install rdrobust, from(https://raw.githubusercontent.com/rdpackages/rdrobust/master/stata) replace
+* net install rddensity, from(https://raw.githubusercontent.com/rdpackages/rddensity/master/stata) replace
+* net install lpdensity, from(https://raw.githubusercontent.com/nppackages/lpdensity/master/stata) replace
+* net install rdlocrand, from(https://raw.githubusercontent.com/rdpackages/rdlocrand/master/stata) replace
+**
+** Set the working directory to the folder that holds "Chap 7 headstart.dta" before running this file.
+*************************************************************************
 clear all
 set more off
 set linesize 200
@@ -21,7 +32,7 @@ set linesize 200
 *************************************************************************
 ** Empirical Illustration: Ludwig and Miller (2007, QJE)
 *************************************************************************
-use headstart, clear
+use "Chap 7 headstart.dta", clear
 des
 gl Y mort_age59_related_postHS
 gl X povrate60
@@ -37,7 +48,7 @@ gen R = $X - $C
 ** Summary Statistics
 *************************************************************************
 sum $Y $X mort_age25plus_related_postHS $Z
-gen T = ($X >= $C)
+gen T = ($X >= $C) if !missing($X)
 ttest $Y, by(T)
 
 *************************************************************************

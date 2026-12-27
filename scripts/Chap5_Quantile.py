@@ -1,1033 +1,1021 @@
 # MIT License
 # Copyright (c) 2026 Tiraphap Fakthong
 # See LICENSE file for full license text.
-"""
-=============================================================================
-EC627 Microeconometrics - Chapter 5
-Quantile Regression and Count Data Models
-=============================================================================
-Instructor: Asst. Prof. Dr. Tiraphap Fakthong
-Thammasat University
 
-Datasets: Chap5_1_data.xlsx (medical expenditures), Chap5_2_data.xlsx (doctor visits)
-This script replicates "Chap 5.do" in Python.
-Designed to run on Google Colab.
+# %% [markdown]
+# # บทที่ 5 การถดถอยควอนไทล์ (Chapter 5: Quantile Regression)
+#
+# **EC627 เศรษฐมิติจุลภาค (Microeconometrics)** · รศ.ดร.ถิรภาพ ฟักทอง · คณะเศรษฐศาสตร์ มหาวิทยาลัยธรรมศาสตร์
+#
+# [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/tiraphap/EC627-Microeconometrics/blob/master/scripts/Chap5_Quantile.ipynb)
 
-Required packages:
-    pip install pandas numpy statsmodels scipy matplotlib openpyxl
+# %% [markdown]
+# ## วัตถุประสงค์ของบท
+#
+# การถดถอยเชิงเส้นแบบกำลังสองน้อยที่สุด (ordinary least squares: OLS) อธิบายค่าเฉลี่ยแบบมีเงื่อนไขของตัวแปรตาม ส่วนการถดถอยควอนไทล์ (quantile regression: QR) อธิบายตำแหน่งต่าง ๆ ของการแจกแจงแบบมีเงื่อนไข จึงแสดงให้เห็นว่า ความสัมพันธ์ระหว่างตัวแปรที่ส่วนล่าง ส่วนกลาง และส่วนบนของการแจกแจงแตกต่างกันหรือไม่
+#
+# เมื่อศึกษาบทนี้แล้ว นักศึกษาสามารถอธิบายฟังก์ชันวัตถุประสงค์ของการถดถอยควอนไทล์ได้ สามารถประมาณค่าและตีความสัมประสิทธิ์ที่ควอนไทล์ต่าง ๆ ได้ และสามารถแปลงผลจากหน่วย log เป็นหน่วยดอลลาร์ได้ นอกจากนี้ นักศึกษาสามารถคำนวณ standard error ด้วยวิธี bootstrap และทดสอบความเท่ากันของสัมประสิทธิ์ข้ามควอนไทล์ได้ รวมทั้งสามารถอธิบายด้วยข้อมูลจำลองได้ว่า ความแปรปรวนไม่คงที่ (heteroskedasticity) ทำให้สัมประสิทธิ์เปลี่ยนไปตามควอนไทล์อย่างไร และสามารถประยุกต์วิธีนี้กับข้อมูลนับ (count data) ได้
 
-=============================================================================
-OVERVIEW OF KEY TOPICS COVERED IN THIS SCRIPT
-=============================================================================
+# %% [markdown]
+# ## ข้อมูลและแหล่งอ้างอิงหลัก
+#
+# บทนี้ใช้ข้อมูล 2 ชุดเกี่ยวกับผู้สูงอายุในระบบ Medicare ของสหรัฐอเมริกา อายุ 65 ถึง 90 ปี หน่วยสังเกตของทั้ง 2 ชุดคือบุคคล ชุดที่ 1 มาจากการสำรวจ Medical Expenditure Panel Survey (MEPS) และใช้ศึกษารายจ่ายด้านการรักษาพยาบาล ชุดที่ 2 ใช้ศึกษาจำนวนครั้งที่พบแพทย์ในปี 2003
+#
+# **ชุดที่ 1** `Chap5_1_data.xlsx` (Stata: `Chap 5-1 data.dta`)
+#
+# | ตัวแปร | ความหมาย | ชนิด |
+# |---|---|---|
+# | `totexp` | รายจ่ายรวมด้านการรักษาพยาบาล (ดอลลาร์ต่อปี) | ต่อเนื่อง |
+# | `ltotexp` | ลอการิทึมธรรมชาติของรายจ่ายรวมด้านการรักษาพยาบาล (ดอลลาร์) เฉพาะผู้ที่มีรายจ่ายมากกว่าศูนย์ | ต่อเนื่อง |
+# | `suppins` | มีประกันสุขภาพเอกชนเสริมจาก Medicare | ตัวแปรหุ่น (dummy variable) มีค่า 0 หรือ 1 |
+# | `totchr` | จำนวนโรคเรื้อรัง | จำนวนนับ |
+# | `age` | อายุ (ปี) | จำนวนเต็ม |
+# | `female` | เพศหญิง | ตัวแปรหุ่น (0, 1) |
+# | `white` | ผิวขาว | ตัวแปรหุ่น (0, 1) |
+#
+# **ชุดที่ 2** `Chap5_2_data.xlsx` (Stata: `Chap 5-2 data.dta`)
+#
+# | ตัวแปร | ความหมาย | ชนิด |
+# |---|---|---|
+# | `docvis` | จำนวนครั้งที่พบแพทย์ในรอบปี | จำนวนนับ |
+# | `private` | มีประกันสุขภาพเอกชนเสริมจาก Medicare | ตัวแปรหุ่น (0, 1) |
+# | `totchr`, `age`, `female`, `white` | ความหมายเดียวกับชุดที่ 1 | เช่นเดียวกับชุดที่ 1 |
+#
+# เนื้อหาของบทอ้างอิง Cameron and Trivedi (2009, Chapter 7) และ Angrist and Pischke (2009, Chapter 7) ส่วนการถดถอยควอนไทล์สำหรับข้อมูลนับอ้างอิง Machado and Santos Silva (2005)
 
-This script covers two major families of microeconometric methods that extend
-beyond the standard OLS framework:
+# %% [markdown]
+# ## ขอบเขตของ notebook
+#
+# notebook นี้ครอบคลุมการวิเคราะห์ทั้ง 3 ส่วนของบทเรียน ได้แก่ การถดถอยควอนไทล์ของรายจ่ายด้านการรักษาพยาบาล การถดถอยควอนไทล์กับข้อมูลจำลอง และการถดถอยควอนไทล์สำหรับข้อมูลนับ คำสั่ง `qcount` ของ Stata ไม่มีคำสั่งสำเร็จรูปใน `statsmodels` จึงเขียนตัวประมาณค่าขึ้นโดยตรงในหัวข้อที่ 10 ทั้งนี้ ผลที่ใช้เลขสุ่ม ได้แก่ bootstrap ข้อมูลจำลอง และ jittering (การบวกค่าสุ่มเข้ากับข้อมูลนับ) อาจต่างจากผลของ Stata เล็กน้อย เนื่องจากโปรแกรมทั้ง 2 ใช้ตัวสร้างเลขสุ่มต่างกัน นอกจากนี้ เพื่อให้เวลาคำนวณเหมาะสม ข้อมูลจำลองใช้ bootstrap 100 รอบแทน 400 รอบ jittering ใช้ 200 รอบแทน 500 รอบ และช่วงความเชื่อมั่นในกราฟสัมประสิทธิ์ใช้ standard error คนละแบบกับคำสั่ง `grqreg`
 
-PART 1 -- QUANTILE REGRESSION (QR) FOR CONTINUOUS OUTCOMES
-    1.  OLS as a baseline: Estimating the conditional MEAN of log total
-        medical expenditures as a function of insurance, chronic conditions,
-        age, gender, and race.
-    2.  Quantile regression at the 25th, 50th, and 75th percentiles:
-        Estimating how covariates shift different points of the CONDITIONAL
-        DISTRIBUTION of expenditures -- not just the center.
-    3.  Side-by-side comparison of OLS vs. QR coefficients to see where
-        covariate effects are uniform and where they differ across the
-        distribution.
-    4.  QR coefficient process plot: Estimating quantile regression at every
-        5th percentile from 0.05 to 0.95, then plotting how each coefficient
-        changes across quantiles.  The OLS coefficient is overlaid as a flat
-        reference line.  Divergence from the OLS line reveals heterogeneous
-        effects -- the hallmark insight of quantile regression.
-    5.  Formal Wald-type test for equality of a coefficient at two different
-        quantiles (q=0.25 vs q=0.75).  This tests the null hypothesis that
-        the effect of a covariate is the same at both ends of the conditional
-        distribution.
-    6.  Converting log-scale QR results to dollar-level average marginal
-        effects (AME) using the retransformation multiplier E[exp(x'beta)].
+# %% [markdown]
+# ## วิธีใช้งานบน Google Colab
+#
+# ให้รันเซลล์ตามลำดับจากบนลงล่าง โดยใช้เมนู Runtime และเลือก Run all หรือกด Shift+Enter ทีละเซลล์ เซลล์ติดตั้งตรวจว่ามีแพ็กเกจ `openpyxl` ซึ่งใช้อ่านไฟล์ Excel หรือไม่ และติดตั้งให้หากยังไม่มี ส่วนแพ็กเกจอื่นที่ใช้ในบทนี้มีอยู่ใน Google Colab แล้ว ไฟล์ข้อมูลจะดาวน์โหลดจาก repository ของวิชาโดยอัตโนมัติ หากดาวน์โหลดไม่สำเร็จ ให้อัปโหลดไฟล์ข้อมูลผ่านแถบ Files ของ Colab แล้วรันเซลล์นั้นอีกครั้ง เซลล์ที่ใช้ bootstrap และ jittering อาจใช้เวลาประมาณ 1 ถึง 2 นาทีต่อเซลล์
 
-PART 2 -- QUANTILE REGRESSION WITH SIMULATED HETEROSKEDASTIC DATA
-    7.  Monte Carlo simulation that generates data with known DGP whose error
-        variance depends on x (multiplicative heteroskedasticity).  This
-        demonstrates *why* QR coefficients vary across quantiles: when the
-        error term interacts with a regressor, the slope on that regressor
-        is literally different at every quantile of the conditional
-        distribution.
-    8.  Comparison of estimated QR coefficients against the theoretically
-        predicted values from the DGP, confirming the estimator recovers
-        the correct quantile-specific parameters.
+# %%
+import importlib.util
+import subprocess
+import sys
 
-PART 3 -- COUNT DATA MODELS
-    9.  Poisson regression for doctor visits: The workhorse count model with
-        the exponential conditional mean E[Y|X] = exp(X*beta).  Estimated
-        with robust (sandwich / HC1) standard errors to guard against
-        misspecification of the variance.
-   10.  Negative Binomial regression: Allows the variance to exceed the mean
-        (overdispersion), relaxing the Poisson equidispersion restriction
-        Var[Y|X] = E[Y|X].
-   11.  Overdispersion diagnostic: Comparing the unconditional variance to
-        the unconditional mean of the count variable.  A ratio much larger
-        than 1 is a red flag for Poisson.
-   12.  Marginal effects at the mean (MEM): Computing dE[Y|X]/dX_j evaluated
-        at the sample means of all covariates, which yields the effect of a
-        one-unit change in X_j on the expected count for a "representative"
-        individual.
-   13.  Jittered quantile count regression: Adding Uniform(0,1) noise to
-        integer counts to make the outcome quasi-continuous, then applying
-        standard QR.  This allows the analyst to examine heterogeneous
-        covariate effects across the distribution of counts, analogous to
-        the continuous-outcome QR above.
+# ติดตั้งแพ็กเกจที่ Google Colab ยังไม่มีให้ หากมีอยู่แล้วจะข้ามขั้นตอนนี้
+for _pkg in ["openpyxl"]:
+    if importlib.util.find_spec(_pkg) is None:
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", _pkg])
 
-KEY ECONOMETRIC CONCEPTS
-    -   Conditional quantile vs conditional mean
-    -   Heterogeneous treatment effects across the outcome distribution
-    -   Retransformation / Duan smearing for log-dependent-variable models
-    -   Poisson pseudo-MLE and the quasi-Poisson interpretation
-    -   Overdispersion and the Negative Binomial extension
-    -   Marginal effects in nonlinear (exponential-mean) models
-    -   Machado-Santos Silva jittering approach for count QR
-=============================================================================
-"""
+# %%
+import os
+import urllib.parse
+import urllib.request
 
-# ============================================================
-# SETUP
-# ============================================================
-# -----------------------------------------------------------------------
-# IMPORTS AND CONFIGURATION
-# -----------------------------------------------------------------------
-# pandas  : Data manipulation (DataFrames, reading Excel files).
-# numpy   : Numerical computing (arrays, random number generation, math).
-# matplotlib : Plotting library for the QR coefficient process plots.
-# scipy.stats : Statistical distributions, used here for the standard
-#               normal CDF when computing p-values for the Wald test.
-# statsmodels : The main econometrics library in Python.  We use:
-#   - sm.OLS for ordinary least squares
-#   - sm.GLM for generalized linear models (Poisson, Negative Binomial)
-#   - QuantReg for linear quantile regression (Koenker-Bassett estimator)
-#   - sm.add_constant to prepend a column of 1s (the intercept)
-# -----------------------------------------------------------------------
-import pandas as pd
-import numpy as np
+DATA_URL = "https://raw.githubusercontent.com/tiraphap/EC627-Microeconometrics/master/data/"
+
+
+def data_path(filename):
+    """คืนที่อยู่ของไฟล์ข้อมูล: ใช้ไฟล์ในเครื่องก่อน หากไม่พบจึงดาวน์โหลดจาก repository ของวิชา"""
+    for candidate in (filename, os.path.join("..", "data", filename), os.path.join("data", filename)):
+        if os.path.exists(candidate) and os.path.getsize(candidate) > 0:
+            return candidate
+    partial = filename + ".part"
+    try:
+        urllib.request.urlretrieve(DATA_URL + urllib.parse.quote(filename), partial)
+        os.replace(partial, filename)
+    except Exception as err:
+        if os.path.exists(partial):
+            os.remove(partial)
+        raise FileNotFoundError(
+            f"Cannot find or download {filename}. Upload the file with the Files panel of Colab, then run this cell again."
+        ) from err
+    return filename
+
+# %%
 import matplotlib.pyplot as plt
-from scipy import stats
+import numpy as np
+import pandas as pd
 import statsmodels.api as sm
+from scipy import stats
 from statsmodels.regression.quantile_regression import QuantReg
+from statsmodels.stats.diagnostic import het_breuschpagan
 
-np.set_printoptions(precision=4)
+pd.set_option("display.width", 120)
 
-print("=" * 60)
-print("CHAPTER 5: QUANTILE REGRESSION & COUNT DATA MODELS")
-print("=" * 60)
-
-# ============================================================
-# PART 1: QUANTILE REGRESSION FOR MEDICAL EXPENDITURES
-# ============================================================
-# -----------------------------------------------------------------------
-# WHY QUANTILE REGRESSION?
-# -----------------------------------------------------------------------
-# OLS estimates E[Y | X] -- the conditional MEAN of Y given X.  It tells
-# us how the *average* outcome shifts when a covariate changes by one unit.
-# But the average can hide a lot:
-#   - A drug might help sick patients enormously (top of the distribution)
-#     while barely affecting healthy patients (bottom).
-#   - Insurance might raise spending a lot for high spenders but modestly
-#     for low spenders.
+# %% [markdown]
+# ## 1. แนวคิดทางทฤษฎีของการถดถอยควอนไทล์
 #
-# Quantile regression (QR), introduced by Koenker and Bassett (1978),
-# estimates CONDITIONAL QUANTILES:
+# ### 1.1 แนวคิดและแบบจำลอง
 #
-#     Q_tau(Y | X) = X * beta(tau)       for tau in (0, 1)
+# ควอนไทล์ที่ $q$ ของตัวแปรสุ่ม $y$ คือค่าที่น้อยที่สุดซึ่งมีความน่าจะเป็นสะสมไม่ต่ำกว่า $q$ สำหรับตัวแปรต่อเนื่อง ความน่าจะเป็นสะสม ณ ค่านี้เท่ากับ $q$ พอดี ค่ามัธยฐานคือควอนไทล์ที่ 0.50 การถดถอยควอนไทล์กำหนดให้ควอนไทล์แบบมีเงื่อนไขเป็นฟังก์ชันเชิงเส้นของตัวแปรอธิบาย
 #
-# where Q_tau is the tau-th quantile of Y conditional on X.
+# $$ Q_q(y_i \mid x_i) = x_i'\beta_q, \qquad 0 < q < 1 $$
 #
-# Each quantile has its OWN coefficient vector beta(tau).  If all those
-# vectors are the same, the covariate affects every part of the conditional
-# distribution equally (a pure location shift) and OLS suffices.  If they
-# differ, the covariate has HETEROGENEOUS effects across the distribution.
+# เวกเตอร์ $\beta_q$ มีดัชนี $q$ กำกับ เนื่องจากควอนไทล์แต่ละตำแหน่งมีสัมประสิทธิ์ของตนเอง ตัวประมาณค่า $\hat\beta_q$ เลือกค่าที่ทำให้ฟังก์ชันวัตถุประสงค์ต่อไปนี้ต่ำที่สุด
 #
-# In this Part we model log total medical expenditure (ltotexp) as a
-# function of:
-#   - suppins  : supplementary private health insurance (0/1)
-#   - totchr   : total number of chronic conditions
-#   - age      : age in years
-#   - female   : gender indicator (1 = female)
-#   - white    : race indicator (1 = white)
-# -----------------------------------------------------------------------
-print("\n" + "=" * 60)
-print("PART 1: QUANTILE REGRESSION")
-print("=" * 60)
+# $$ Q(\beta_q) = \sum_{i:\, y_i \ge x_i'\beta_q} q\,\lvert y_i - x_i'\beta_q \rvert \; + \sum_{i:\, y_i < x_i'\beta_q} (1-q)\,\lvert y_i - x_i'\beta_q \rvert $$
+#
+# ฟังก์ชันวัตถุประสงค์นี้เขียนให้กระชับได้เป็น $\sum_i \rho_q(y_i - x_i'\beta_q)$ โดยที่ $\rho_q(u) = u\,(q - \mathbf{1}[u<0])$ เรียกว่า check function ซึ่งเป็นค่าความสูญเสียของหน่วยสังเกตแต่ละหน่วย และ $\mathbf{1}[\cdot]$ มีค่าเท่ากับ 1 เมื่อเงื่อนไขในวงเล็บเป็นจริง และเท่ากับ 0 ในกรณีอื่น ส่วนเหลือ (residual) ที่เป็นบวกได้รับน้ำหนัก $q$ ขณะที่ส่วนเหลือที่เป็นลบได้รับน้ำหนัก $1-q$ เมื่อ $q$ เท่ากับ 0.75 การประมาณต่ำกว่าค่าจริงมีน้ำหนัก 0.75 ซึ่งมากกว่าการประมาณสูงกว่าค่าจริงที่มีน้ำหนัก 0.25 เส้นถดถอยจึงเลื่อนขึ้นไปอยู่ส่วนบนของการแจกแจง และเมื่อ $q$ เท่ากับ 0.50 น้ำหนักทั้ง 2 ด้านเท่ากัน วิธีนี้จึงตรงกับการถดถอยมัธยฐาน (median regression) หรือ least absolute deviations (LAD)
+#
+# ### 1.2 ข้อสมมติ
+#
+# การตีความ $\beta_q$ เป็นสัมประสิทธิ์ของควอนไทล์แบบมีเงื่อนไขต้องอาศัยข้อสมมติว่า ฟังก์ชันควอนไทล์แบบมีเงื่อนไขเป็นเชิงเส้น ส่วนข้อสมมติว่าความหนาแน่นของ $y$ รอบควอนไทล์นั้นเป็นบวก ทำให้ควอนไทล์มีเพียงค่าเดียวและทำให้คำนวณความแปรปรวนของตัวประมาณค่าได้ นอกจากนี้ standard error ในบทนี้ต้องการให้หน่วยสังเกตเป็นอิสระต่อกัน วิธีนี้ไม่ต้องกำหนดรูปแบบการแจกแจงของค่าคลาดเคลื่อน จึงจัดเป็นวิธีกึ่งพาราเมตริก (semiparametric) ทั้งนี้ การสรุปเชิงสาเหตุต้องมีข้อสมมติเพิ่มเติมว่า ตัวแปรอธิบายที่สนใจเป็นอิสระจากปัจจัยที่ไม่ได้สังเกต เมื่อกำหนดตัวแปรควบคุมให้คงที่
+#
+# ### 1.3 คุณสมบัติที่ใช้ในบทนี้
+#
+# การถดถอยควอนไทล์มีคุณสมบัติที่แตกต่างจาก OLS อย่างน้อย 2 ประการ ประการที่หนึ่งคือ ตัวประมาณค่าทนทานต่อค่าผิดปกติ (outlier) ของตัวแปรตาม เนื่องจากฟังก์ชันวัตถุประสงค์ใช้ค่าสัมบูรณ์แทนกำลังสอง ประการที่สองคือ equivariance to monotone transformations กล่าวคือ เมื่อแปลงตัวแปรตามด้วยฟังก์ชันเพิ่ม ควอนไทล์ของตัวแปรที่แปลงแล้วเท่ากับค่าที่ได้จากการแปลงควอนไทล์เดิมด้วยฟังก์ชันเดียวกัน
+#
+# $$ Q_q(h(y) \mid x) = h\big(Q_q(y \mid x)\big) $$
+#
+# โดยที่ $h(\cdot)$ เป็นฟังก์ชันเพิ่ม คุณสมบัติประการที่สองทำให้สามารถแปลงควอนไทล์ของ $\ln y$ กลับเป็นควอนไทล์ของ $y$ ด้วยฟังก์ชัน exponential ได้โดยตรง ซึ่งต่างจากค่าเฉลี่ย เนื่องจาก $E[\ln y \mid x]$ แปลงกลับเป็น $E[y \mid x]$ โดยตรงไม่ได้
+#
+# นอกจากนี้ ความสอดคล้อง (consistency) ของตัวประมาณค่าไม่ต้องอาศัยการมีอยู่ของค่าเฉลี่ยแบบมีเงื่อนไข และเมื่อการแจกแจงของตัวแปรตามต่างจากการแจกแจงปกติมาก ตัวประมาณค่าอาจมีประสิทธิภาพสูงกว่า OLS
+#
+# เซลล์ต่อไปนี้แสดงรูปของ check function ที่ควอนไทล์ 3 ระดับ แกนนอนคือส่วนเหลือ และแกนตั้งคือค่าความสูญเสีย
 
-# Load data
-# -----------------------------------------------------------------------
-# We read the medical expenditure dataset and drop any observation with a
-# missing value in the dependent variable (ltotexp = log of total medical
-# expenditure).  Using the log transformation is standard for expenditure
-# data because the raw level distribution is heavily right-skewed, and the
-# log helps compress the right tail, making a linear conditional quantile
-# model more plausible.
-# -----------------------------------------------------------------------
-# Try multiple paths (Colab, local scripts/, repo root)
-for _path in ['Chap5_1_data.xlsx', '../data/Chap5_1_data.xlsx', 'data/Chap5_1_data.xlsx']:
-    if os.path.exists(_path):
-        df = pd.read_excel(_path)
-        break
-else:
-    raise FileNotFoundError('Cannot find Chap5_1_data.xlsx. Upload it or check data/ folder.')
+# %%
+def check_loss(u, q):
+    """ผลรวมของ check function ที่ควอนไทล์ q"""
+    return np.sum(u * (q - (u < 0)))
 
-df = df.dropna(subset=['ltotexp'])
-print(f"\nSample size: {len(df)}")
 
-key_vars = ['ltotexp', 'suppins', 'totchr', 'age', 'female', 'white']
-print("\n--- Summary Statistics ---")
-print(df[key_vars].describe().round(3))
-
-# -----------------------------------------------------------------------
-# INTERPRETATION -- Summary Statistics:
-# Look at the mean and standard deviation of ltotexp to gauge the center
-# and spread of (log) spending.  Also check the mean of dummy variables:
-#   - suppins mean ~ 0.4 means ~40% have supplementary insurance
-#   - female mean  ~ 0.6 means ~60% are female in this sample
-#   - white mean   ~ 0.8 means ~80% are white
-# The min/max of totchr tells you the range of chronic conditions.
-# These moments help you sanity-check whether your regression coefficients
-# are of plausible magnitude.
-# -----------------------------------------------------------------------
-
-# ============================================================
-# 1. OLS (for comparison)
-# ============================================================
-# -----------------------------------------------------------------------
-# OLS REGRESSION -- THE BASELINE
-# -----------------------------------------------------------------------
-# We first estimate the conditional mean model:
-#
-#     E[ltotexp | X] = beta_0 + beta_1*suppins + beta_2*totchr
-#                      + beta_3*age + beta_4*female + beta_5*white
-#
-# Key code details:
-#   - sm.add_constant(df[...]) prepends a column of 1s (the intercept).
-#   - sm.OLS(y, X).fit(cov_type='HC1') uses White/Huber heteroskedasticity-
-#     robust standard errors (HC1 = "Stata-default" small-sample adjustment
-#     dividing by n-k instead of n).  This is the Python equivalent of
-#     Stata's ", robust" option.
-#   - .summary2().tables[1] prints only the coefficient table (skipping
-#     the model-level statistics header that .summary() includes).
-#
-# These OLS coefficients estimate the effect of each covariate on the
-# conditional MEAN of log expenditure.  Because the dependent variable is
-# in logs, each coefficient is approximately a semi-elasticity: a one-unit
-# increase in X_j changes log expenditure by beta_j, or equivalently
-# changes expenditure by approximately 100*beta_j percent (exact for
-# small effects; for large effects use exp(beta_j)-1).
-# -----------------------------------------------------------------------
-print("\n--- OLS Regression (Conditional Mean) ---")
-X = sm.add_constant(df[['suppins', 'totchr', 'age', 'female', 'white']])
-y = df['ltotexp']
-model_ols = sm.OLS(y, X).fit(cov_type='HC1')
-print(model_ols.summary2().tables[1].round(4))
-
-# -----------------------------------------------------------------------
-# INTERPRETATION -- OLS Results:
-# Each coefficient tells you how the MEAN of log expenditure changes when
-# the covariate increases by one unit, holding all else constant.
-#   - suppins > 0: individuals with supplementary insurance have higher
-#     average log spending.
-#   - totchr > 0: each additional chronic condition raises average log
-#     spending (this is typically the strongest predictor).
-#   - female, white: demographic shifters of the conditional mean.
-#
-# Note: OLS gives ONE coefficient per variable -- a single summary of how
-# the entire conditional distribution shifts.  It cannot tell us whether
-# insurance raises spending more at the top or bottom of the distribution.
-# That is exactly what quantile regression can reveal.
-# -----------------------------------------------------------------------
-
-# ============================================================
-# 2. QUANTILE REGRESSION AT DIFFERENT QUANTILES
-# ============================================================
-# -----------------------------------------------------------------------
-# QUANTILE REGRESSION AT tau = 0.25, 0.50, 0.75
-# -----------------------------------------------------------------------
-# For each quantile tau, we solve:
-#
-#     min_{beta} SUM_i rho_tau( y_i - x_i' * beta )
-#
-# where rho_tau(u) = u*(tau - I(u < 0)) is the asymmetric "check"
-# (or "tick") loss function.
-#   - At tau = 0.50 this reduces to minimizing the sum of absolute
-#     deviations (LAD / median regression).
-#   - At tau = 0.25, the loss penalizes UNDER-predictions more lightly
-#     (weight 0.25) and OVER-predictions more heavily (weight 0.75),
-#     so the fitted line tracks the lower part of the conditional
-#     distribution.
-#   - At tau = 0.75, the asymmetry reverses: over-predictions get the
-#     lighter penalty, and the fitted line tracks the upper conditional
-#     distribution.
-#
-# Code details:
-#   - QuantReg(y, X) sets up the quantile regression model object.
-#   - .fit(q=tau) estimates the model at quantile tau.
-#   - The default standard errors in statsmodels QuantReg use the
-#     Koenker (2005) kernel-based ("Powell sandwich") estimator.
-#     These are asymptotically valid under heteroskedasticity.
-# -----------------------------------------------------------------------
-quantiles = [0.25, 0.50, 0.75]
-qr_models = {}
-
-for q in quantiles:
-    print(f"\n--- Quantile Regression: q = {q} ---")
-    model_qr = QuantReg(y, X).fit(q=q)
-    qr_models[q] = model_qr
-    print(model_qr.summary().tables[1])
-
-# -----------------------------------------------------------------------
-# INTERPRETATION -- QR at 0.25, 0.50, 0.75:
-# Compare the three sets of coefficients.  For each covariate, ask:
-#   "Does the coefficient CHANGE appreciably across quantiles?"
-#
-# If beta_j(0.25) < beta_j(0.50) < beta_j(0.75), the covariate has a
-# LARGER effect for higher spenders.  This is evidence of HETEROGENEOUS
-# EFFECTS across the conditional distribution of spending.
-#
-# Example interpretations:
-#   - If suppins coefficient grows from q=0.25 to q=0.75, supplementary
-#     insurance raises spending more for already-high spenders than for
-#     low spenders (possibly moral hazard that intensifies at higher
-#     utilization levels).
-#   - If totchr coefficients are roughly equal across quantiles, chronic
-#     conditions shift the entire distribution uniformly (a location shift).
-#
-# The median regression (q=0.50) is a natural "robust" alternative to
-# OLS because the median is less sensitive to outliers than the mean.
-# If OLS and median regression give similar coefficients, the conditional
-# distribution is roughly symmetric and well-behaved.
-# -----------------------------------------------------------------------
-
-# ============================================================
-# 3. COMPARISON TABLE: OLS vs QR
-# ============================================================
-# -----------------------------------------------------------------------
-# SIDE-BY-SIDE COEFFICIENT TABLE
-# -----------------------------------------------------------------------
-# Collecting all four sets of estimates (OLS + three QR quantiles) into a
-# single DataFrame makes comparison easy.  Each column is a model; each
-# row is a covariate.
-#
-# What to look for:
-#   - If the QR columns are all roughly equal and close to OLS, the
-#     conditional distribution shifts uniformly with X (pure location
-#     shift model) and OLS is adequate.
-#   - If the QR columns differ systematically, the covariates have
-#     heterogeneous effects and QR adds valuable information.
-# -----------------------------------------------------------------------
-print("\n" + "=" * 60)
-print("COMPARISON: OLS vs Quantile Regression")
-print("=" * 60)
-
-coef_names = ['const', 'suppins', 'totchr', 'age', 'female', 'white']
-comparison = pd.DataFrame({'OLS': model_ols.params.round(4)})
-for q in quantiles:
-    comparison[f'QR({q})'] = qr_models[q].params.round(4)
-comparison.index = coef_names
-print(comparison)
-
-# -----------------------------------------------------------------------
-# INTERPRETATION -- Comparison Table:
-# Read across each row.  For instance, if the "suppins" row reads:
-#   OLS=0.28, QR(0.25)=0.35, QR(0.50)=0.25, QR(0.75)=0.20
-# then insurance has a larger effect on the 25th percentile of log
-# spending than on the 75th, and OLS averages over these heterogeneous
-# effects.
-#
-# The intercept row shows how the "baseline" level of the conditional
-# quantile varies.  Typically the intercept rises from q=0.25 to q=0.75
-# simply because higher quantiles correspond to higher values of Y.
-# -----------------------------------------------------------------------
-
-# ============================================================
-# 4. PLOT: HOW COEFFICIENTS CHANGE ACROSS QUANTILES
-# ============================================================
-# -----------------------------------------------------------------------
-# QR COEFFICIENT PROCESS PLOT (Koenker-style plot)
-# -----------------------------------------------------------------------
-# This is the signature visualization of quantile regression analysis.
-# We estimate the model at every 5th percentile from tau = 0.05 to
-# tau = 0.95 (19 models in total), then plot beta_j(tau) vs tau for each
-# covariate j.
-#
-# On each subplot:
-#   - The BLUE CURVE is beta_j(tau), the QR coefficient as a function
-#     of the quantile index tau.
-#   - The BLUE SHADED BAND is the pointwise 95% confidence interval
-#     around the QR coefficient.
-#   - The RED DASHED LINE is the OLS coefficient (constant across tau
-#     because OLS does not depend on the quantile).
-#
-# How to read the plot:
-#   - If the blue curve is roughly flat and lies inside the red dashed
-#     line, the covariate's effect is approximately constant across the
-#     distribution -- OLS is sufficient.
-#   - If the blue curve has a clear slope (upward or downward), the
-#     covariate's effect varies across quantiles.  An upward slope means
-#     the effect is LARGER for higher quantiles (high spenders).
-#   - If the red dashed line sits OUTSIDE the blue confidence band at
-#     some quantiles, the OLS estimate is a poor summary of the effect
-#     at those quantiles.
-#
-# Code details:
-#   - quantile_range = np.arange(0.05, 0.96, 0.05) creates the grid
-#     [0.05, 0.10, ..., 0.95].
-#   - We loop over this grid, estimate QuantReg at each tau, and store
-#     the point estimate and confidence interval bounds for every
-#     covariate.
-#   - matplotlib's fill_between draws the confidence band; axhline
-#     draws the constant OLS reference.
-# -----------------------------------------------------------------------
-print("\n--- Plotting QR coefficients across quantiles ---")
-
-quantile_range = np.arange(0.05, 0.96, 0.05)
-coef_results = {var: [] for var in coef_names}
-ci_lower = {var: [] for var in coef_names}
-ci_upper = {var: [] for var in coef_names}
-
-for q in quantile_range:
-    model_q = QuantReg(y, X).fit(q=q)
-    for i, var in enumerate(coef_names):
-        coef_results[var].append(model_q.params.iloc[i])
-        ci_lower[var].append(model_q.conf_int().iloc[i, 0])
-        ci_upper[var].append(model_q.conf_int().iloc[i, 1])
-
-fig, axes = plt.subplots(2, 3, figsize=(14, 8))
-axes = axes.flatten()
-
-for idx, var in enumerate(coef_names):
-    ax = axes[idx]
-    ax.plot(quantile_range, coef_results[var], 'b-', linewidth=2, label='QR')
-    ax.fill_between(quantile_range, ci_lower[var], ci_upper[var], alpha=0.2, color='blue')
-    ax.axhline(y=model_ols.params.iloc[idx], color='red', linestyle='--', linewidth=1.5, label='OLS')
-    ax.set_title(var, fontweight='bold')
-    ax.set_xlabel('Quantile')
-    if idx == 0:
-        ax.legend(fontsize=8)
-
-plt.suptitle('Quantile Regression Coefficients Across Quantiles\n(with 95% CI, OLS in red)',
-             fontweight='bold', fontsize=13)
+grid = np.linspace(-2, 2, 401)
+fig, ax = plt.subplots(figsize=(6.5, 4))
+for q, style in zip([0.25, 0.50, 0.75], ["--", "-", ":"]):
+    ax.plot(grid, grid * (q - (grid < 0)), style, linewidth=2, label=f"q = {q:.2f}")
+ax.set_xlabel("Residual u")
+ax.set_ylabel("Check function")
+ax.set_title("Check function at three quantiles")
+ax.legend()
 plt.tight_layout()
-plt.savefig('fig_ch5_qrcoef.png', dpi=150)
 plt.show()
-print("Figure saved: fig_ch5_qrcoef.png")
 
-# -----------------------------------------------------------------------
-# INTERPRETATION -- QR Coefficient Plot:
-# This plot is the single most informative output of a quantile regression
-# analysis.  For each covariate, visually assess:
-#
-# 1) Is the blue curve flat?
-#    YES --> The effect is homogeneous across the distribution.
-#            OLS captures it well.  The blue curve and red line will
-#            approximately coincide.
-#    NO  --> The effect is heterogeneous.  QR reveals information that
-#            OLS obscures.
-#
-# 2) Does the blue curve trend upward?
-#    YES --> The covariate has a LARGER positive effect on higher
-#            conditional quantiles.  Example: if totchr slopes upward,
-#            chronic conditions raise expenditures more for people who
-#            are already high spenders.
-#
-# 3) Does the 95% CI band include the OLS line everywhere?
-#    YES --> The QR coefficient at each quantile is not statistically
-#            distinguishable from the OLS estimate.  But this does not
-#            prove they are equal -- it could be a power issue.
-#    NO  --> At quantiles where the band excludes the OLS line, the
-#            conditional-quantile effect differs significantly from the
-#            conditional-mean effect.
-# -----------------------------------------------------------------------
+# %% [markdown]
+# เส้นของควอนไทล์ 0.50 มีขนาดของความชันเท่ากันทั้ง 2 ด้าน เส้นของควอนไทล์ 0.25 ชันกว่าทางด้านซ้าย จึงให้น้ำหนักแก่การประมาณสูงกว่าค่าจริงมากกว่าการประมาณต่ำกว่าค่าจริง ส่วนเส้นของควอนไทล์ 0.75 ชันกว่าทางด้านขวา ความไม่สมมาตรนี้เป็นกลไกที่ทำให้เส้นถดถอยแต่ละเส้นประมาณควอนไทล์คนละตำแหน่ง ข้อควรระวังคือ การถดถอยที่ควอนไทล์ 0.25 ใช้ข้อมูลทุกหน่วย มิได้ใช้เฉพาะหน่วยที่มีค่า $y$ ต่ำกว่าควอนไทล์ที่ 0.25 การตัดตัวอย่างตามค่าของตัวแปรตามแล้วประมาณค่าด้วย OLS จึงเป็นคนละวิธีและก่อให้เกิดความเอนเอียงจากการคัดเลือกตัวอย่าง
 
-# ============================================================
-# 5. TEST EQUALITY ACROSS QUANTILES
-# ============================================================
-# -----------------------------------------------------------------------
-# FORMAL TEST: EQUALITY OF COEFFICIENTS AT q=0.25 AND q=0.75
-# -----------------------------------------------------------------------
-# The plots give visual evidence, but we also want a formal test.
-# We test the null hypothesis:
+# %% [markdown]
+# ## 2. ข้อมูลรายจ่ายด้านการรักษาพยาบาล
 #
-#     H0: beta_suppins(0.25) = beta_suppins(0.75)
+# ### 2.1 ตัวอย่างและคำสั่งที่ใช้
 #
-# Under the null, the effect of supplementary insurance is the same at
-# the 25th and 75th conditional percentiles.
+# ตัวแปรตามคือลอการิทึมของรายจ่ายรวม ผู้ที่ไม่มีรายจ่ายไม่มีค่า `ltotexp` จึงไม่อยู่ในตัวอย่าง ผลทั้งหมดในหัวข้อที่ 2 ถึง 7 จึงหมายถึงผู้ที่มีรายจ่ายมากกว่าศูนย์เท่านั้น
 #
-# We construct a Wald-type z-statistic:
-#
-#     z = [ beta(0.25) - beta(0.75) ] / sqrt( se(0.25)^2 + se(0.75)^2 )
-#
-# This assumes the estimators at two distinct quantiles are asymptotically
-# independent, which is a simplification.  (In finite samples, they are
-# correlated because they use the same data.)  For a fully rigorous joint
-# test, one would need the joint covariance matrix of the two QR
-# estimators -- see Koenker (2005, Ch. 3).  The simpler version here is
-# still informative and widely used.
-#
-# Under H0, z ~ N(0,1).  The two-sided p-value is
-#   p = 2 * [ 1 - Phi(|z|) ]
-# where Phi is the standard normal CDF (stats.norm.cdf).
-# -----------------------------------------------------------------------
-print("\n" + "=" * 60)
-print("TEST: Are coefficients equal across quantiles?")
-print("=" * 60)
+# | รายการ | Stata | Python |
+# |---|---|---|
+# | ตัดค่าว่าง | `drop if ltotexp == .` | `df.dropna(subset=["ltotexp"])` |
+# | สถิติพรรณนา | `summarize ltotexp suppins totchr age female white, separator(0)` | `df.agg(["count", "mean", "std", "min", "max"])` |
+# | กราฟควอนไทล์ | `qplot ltotexp, recast(line) scale(1.5)` | เรียงค่าด้วย `np.sort` แล้ววาดเทียบกับสัดส่วนของข้อมูล |
 
-# Manual Wald-type test comparing q=0.25 and q=0.75
-# For suppins:
-b25 = qr_models[0.25].params['suppins']
-b75 = qr_models[0.75].params['suppins']
-se25 = qr_models[0.25].bse['suppins']
-se75 = qr_models[0.75].bse['suppins']
-z_stat = (b25 - b75) / np.sqrt(se25**2 + se75**2)
-p_val = 2 * (1 - stats.norm.cdf(abs(z_stat)))
+# %%
+df_all = pd.read_excel(data_path("Chap5_1_data.xlsx"))
+df = df_all.dropna(subset=["ltotexp"]).reset_index(drop=True)
 
-print(f"\nTest: beta_suppins(q=0.25) = beta_suppins(q=0.75)")
-print(f"  beta(0.25) = {b25:.4f}, beta(0.75) = {b75:.4f}")
-print(f"  z-statistic = {z_stat:.4f}")
-print(f"  p-value = {p_val:.4f}")
-if p_val < 0.05:
-    print("  -> REJECT: Coefficients differ across quantiles (heterogeneous effects!)")
-else:
-    print("  -> Fail to reject: No evidence of different effects across quantiles")
+xvars = ["suppins", "totchr", "age", "female", "white"]
+print(f"Observations in the file: {len(df_all)}; with positive expenditure: {len(df)}")
+summary = df[["ltotexp"] + xvars].agg(["count", "mean", "std", "min", "max"]).T
+print(summary.round(4).to_string())
+print("\nQuantiles of total expenditure (dollars):")
+print(df["totexp"].quantile([0.10, 0.25, 0.50, 0.75, 0.90]).round(0).to_string())
 
-# -----------------------------------------------------------------------
-# INTERPRETATION -- Equality Test:
-# If p < 0.05 we reject the null that the insurance effect is the same
-# at q=0.25 and q=0.75.  This provides formal evidence of HETEROGENEOUS
-# EFFECTS: supplementary insurance shifts the lower and upper parts of
-# the expenditure distribution by different amounts.
-#
-# If p >= 0.05, we do NOT reject.  This does not prove equality -- it
-# might just be that our sample is too small (low power).  Always
-# combine the formal test with the visual evidence from the QR
-# coefficient process plot.
-#
-# In applied work you would repeat this test for every covariate and
-# possibly use an omnibus F-type (or Khmaladze-type) test that jointly
-# tests whether ALL coefficients are equal across quantiles.  The
-# pairwise z-test is a simple first pass.
-# -----------------------------------------------------------------------
 
-# ============================================================
-# 6. MULTIPLIER FOR CONVERTING LOG QR TO LEVEL AME
-# ============================================================
-# -----------------------------------------------------------------------
-# RETRANSFORMATION FROM LOG TO LEVEL: THE AME MULTIPLIER
-# -----------------------------------------------------------------------
-# Since our dependent variable is ltotexp = log(totexp), the QR
-# coefficient beta_j(tau) tells us the effect on the LOG of expenditure.
-# Often we want the effect in DOLLAR LEVELS.
+def quantile_plot(ax, values, label):
+    """กราฟควอนไทล์: ค่าที่เรียงลำดับแล้วเทียบกับสัดส่วนสะสมของข้อมูล"""
+    ordered = np.sort(np.asarray(values, dtype=float))
+    fraction = (np.arange(1, len(ordered) + 1) - 0.5) / len(ordered)
+    ax.plot(fraction, ordered, linewidth=2)
+    ax.set_xlabel("Fraction of the data")
+    ax.set_ylabel(label)
+
+
+fig, ax = plt.subplots(figsize=(6.5, 4))
+quantile_plot(ax, df["ltotexp"], "Quantiles of ltotexp")
+ax.set_title("Quantile plot of log total expenditure")
+plt.tight_layout()
+plt.show()
+
+# %% [markdown]
+# ### 2.2 การตีความ
 #
-# For the conditional quantile in levels (assuming Q_tau is estimated
-# in logs):
+# ตัวอย่างมี 2,955 คน ค่าเฉลี่ยของ `ltotexp` เท่ากับ 8.06 ผู้ที่มีประกันเสริมคิดเป็นร้อยละ 59 เพศหญิงร้อยละ 58 และผิวขาวร้อยละ 97 จำนวนโรคเรื้อรังเฉลี่ยเท่ากับ 1.81 โรค และอายุเฉลี่ยเท่ากับ 74.2 ปี เนื่องจากผู้ที่ไม่ใช่ผิวขาวมีเพียงร้อยละ 3 สัมประสิทธิ์ของ `white` จึงประมาณจากข้อมูลจำนวนน้อย และมี standard error สูงกว่าตัวแปรหุ่นตัวอื่น
 #
-#     Q_tau(totexp | X) = exp( X' * beta(tau) )
+# ในหน่วยดอลลาร์ มัธยฐานของรายจ่ายเท่ากับ 3,334 ดอลลาร์ ขณะที่ควอนไทล์ที่ 0.10 และ 0.90 เท่ากับ 583 และ 17,549 ดอลลาร์ตามลำดับ ระยะห่างจากมัธยฐานไปยังส่วนบนกว้างกว่าระยะห่างไปยังส่วนล่างมาก การแจกแจงของรายจ่ายจึงเบ้ขวา การแปลงเป็น log ช่วยลดความเบ้นี้
 #
-# The marginal effect of a continuous X_j in levels is:
+# กราฟควอนไทล์อ่านจากแกนนอนไปยังแกนตั้ง ตัวอย่างเช่น ค่าบนแกนตั้งที่ตรงกับ 0.50 คือค่ามัธยฐาน ช่วงกลางของกราฟเกือบเป็นเส้นตรง ส่วนปลายทั้ง 2 ข้างชันมาก แสดงว่ามีผู้ที่มีรายจ่ายต่ำมากและสูงมากจำนวนน้อย ลักษณะเช่นนี้ทำให้การพิจารณาหลายตำแหน่งของการแจกแจงให้ข้อมูลมากกว่าค่าเฉลี่ยเพียงค่าเดียว
+
+# %% [markdown]
+# ## 3. การถดถอยมัธยฐาน
 #
-#     dQ_tau / dX_j = beta_j(tau) * exp( X' * beta(tau) )
+# ### 3.1 แนวคิดและแบบจำลอง
 #
-# Since exp(X' beta) varies across observations, we summarize by
-# averaging over the sample:
+# จุดเริ่มต้นของการวิเคราะห์คือควอนไทล์ที่ 0.50 แบบจำลองกำหนดให้มัธยฐานแบบมีเงื่อนไขของ log รายจ่ายเป็นฟังก์ชันเชิงเส้นของตัวแปรอธิบาย 5 ตัว
 #
-#     Average Marginal Effect (AME) = beta_j(tau) * (1/n) * SUM_i exp(X_i' beta(tau))
+# $$ Q_{0.50}(\text{ltotexp} \mid x) = \beta_0 + \beta_1\,\text{suppins} + \beta_2\,\text{totchr} + \beta_3\,\text{age} + \beta_4\,\text{female} + \beta_5\,\text{white} $$
 #
-# The quantity  (1/n) * SUM_i exp(X_i' beta(tau))  is the "multiplier."
+# ### 3.2 ข้อสมมติของ standard error
 #
-# Code details:
-#   - xb = qr_models[0.50].fittedvalues  --> the fitted log expenditure
-#     for each observation at the median quantile.
-#   - expxb = np.exp(xb)  --> the fitted LEVEL expenditure for each
-#     observation.
-#   - multiplier = expxb.mean()  --> the average fitted level across the
-#     sample.
-#   - AME = beta_suppins(0.50) * multiplier gives the dollar-level
-#     effect of having supplementary insurance at the conditional median.
+# ความแปรปรวนของ $\hat\beta_q$ ขึ้นกับความหนาแน่นของค่าคลาดเคลื่อนที่ควอนไทล์นั้น คำสั่ง `qreg` ของ Stata มีค่าเริ่มต้นเป็นกรณีที่ค่าคลาดเคลื่อนเป็นอิสระและมีการแจกแจงเหมือนกัน (iid)
 #
-# Note: This is analogous to the "Duan smearing" approach used in OLS
-# retransformation.  The exact retransformation depends on assumptions
-# about the error distribution; this approach is a simple and commonly
-# used approximation.
-# -----------------------------------------------------------------------
-print("\n--- Converting QR in Logs to AME in Levels ---")
-xb = qr_models[0.50].fittedvalues
-expxb = np.exp(xb)
+# $$ \widehat{\mathrm{Var}}(\hat\beta_q) = q(1-q)\,\hat s^2\,(X'X)^{-1}, \qquad \hat s = \frac{\bar x'(\hat\beta_{q+h} - \hat\beta_{q-h})}{2h} $$
+#
+# ค่า $\hat s$ คือส่วนกลับของความหนาแน่น (sparsity) และ $h$ คือ bandwidth ตามสูตรของ Hall and Sheather ซึ่ง Stata ใช้เป็นค่าเริ่มต้น ส่วน `QuantReg` ของ statsmodels มีค่าเริ่มต้นเป็น `vcov="robust"` ซึ่งประมาณความหนาแน่นด้วย kernel เพียงค่าเดียวและใช้ร่วมกันทุกหน่วยสังเกต วิธีนี้จึงยังต้องอาศัยข้อสมมติว่า ความหนาแน่นของค่าคลาดเคลื่อน ณ ควอนไทล์นั้นเท่ากันทุกหน่วย และไม่เหมาะสมเมื่อความแปรปรวนไม่คงที่ เช่นเดียวกับแบบ iid ค่า standard error ของโปรแกรมทั้ง 2 ต่างกันแม้สัมประสิทธิ์เท่ากัน เนื่องจากใช้วิธีประมาณความหนาแน่นต่างกัน เซลล์ต่อไปนี้พิมพ์ทั้ง 2 แบบ ส่วนหัวข้อที่ 6 ใช้ paired bootstrap ซึ่งไม่ต้องอาศัยข้อสมมตินี้
+#
+# ### 3.3 คำสั่งที่ใช้
+#
+# | รายการ | Stata | Python |
+# |---|---|---|
+# | การถดถอยมัธยฐาน | `qreg ltotexp suppins totchr age female white` | `QuantReg(y, X).fit(q=0.50)` |
+# | standard error แบบ iid | ค่าเริ่มต้นของ `qreg` | `iid_se(y, X, 0.50)` ที่นิยามในเซลล์ถัดไป |
+# | standard error แบบ kernel | ไม่ได้ใช้ในบทเรียน | ค่าเริ่มต้นของ `QuantReg` |
+#
+# ### 3.4 การอ่านผล
+#
+# ตารางมีสัมประสิทธิ์ standard error ค่า t ค่า p และช่วงความเชื่อมั่นร้อยละ 95 ส่วน Pseudo R2 เท่ากับ 1 ลบด้วยอัตราส่วนระหว่างค่าต่ำสุดของฟังก์ชันวัตถุประสงค์กับค่าของแบบจำลองที่มีเฉพาะค่าคงที่ ค่านี้ใช้วัดความสอดคล้องกับข้อมูลเฉพาะที่ควอนไทล์นั้น และเปรียบเทียบกับ $R^2$ ของ OLS โดยตรงไม่ได้ บรรทัด null sum of deviations คือค่าของฟังก์ชันวัตถุประสงค์เมื่อมีเฉพาะค่าคงที่ ซึ่งเท่ากับ 1,555.48 ส่วน minimum sum of deviations คือค่าต่ำสุดของแบบจำลองเต็ม ซึ่งเท่ากับ 1,398.49 ค่า Pseudo R2 ที่ 0.1009 จึงหมายความว่า ตัวแปรอธิบาย 5 ตัวลดค่าของฟังก์ชันวัตถุประสงค์ลงประมาณร้อยละ 10.1 ส่วนรายการสุดท้ายเปรียบเทียบฟังก์ชันวัตถุประสงค์ ณ คำตอบ 2 ชุด ซึ่งอธิบายไว้ในหัวข้อที่ 3.5
+
+# %%
+names = ["const"] + xvars
+X = sm.add_constant(df[xvars])
+y = df["ltotexp"]
+n, k = X.shape
+
+
+def fit_qreg(y, X, q):
+    """การถดถอยควอนไทล์ด้วย statsmodels โดยกำหนดเกณฑ์ลู่เข้าให้ละเอียดกว่าค่าเริ่มต้น"""
+    return QuantReg(y, X).fit(q=q, p_tol=1e-9, max_iter=5000)
+
+
+def iid_se(y, X, q):
+    """standard error แบบ iid: sparsity จากค่าพยากรณ์ และ bandwidth ของ Hall-Sheather (ค่าเริ่มต้นของ qreg)"""
+    Xm = np.asarray(X, dtype=float)
+    nobs = len(Xm)
+    z = stats.norm.ppf(q)
+    h = nobs ** (-1 / 3) * stats.norm.ppf(0.975) ** (2 / 3) * (1.5 * stats.norm.pdf(z) ** 2 / (2 * z**2 + 1)) ** (1 / 3)
+    upper = np.asarray(fit_qreg(y, X, q + h).params)
+    lower = np.asarray(fit_qreg(y, X, q - h).params)
+    sparsity = Xm.mean(axis=0) @ (upper - lower) / (2 * h)
+    return sparsity * np.sqrt(q * (1 - q) * np.diag(np.linalg.inv(Xm.T @ Xm)))
+
+
+qr50 = fit_qreg(y, X, 0.50)
+b50 = qr50.params
+se50 = iid_se(y, X, 0.50)
+t50 = b50 / se50
+tcrit = stats.t.ppf(0.975, n - k)
+table = pd.DataFrame(
+    {
+        "coef": b50,
+        "se (iid)": se50,
+        "t": t50,
+        "p": 2 * stats.t.sf(np.abs(t50), n - k),
+        "ci low": b50 - tcrit * se50,
+        "ci high": b50 + tcrit * se50,
+        "se (kernel)": qr50.bse,
+    }
+)
+min_loss = check_loss(y - X @ b50, 0.50)
+null_loss = check_loss(y - y.quantile(0.50), 0.50)
+print("Median regression of ltotexp")
+print(table.round(4).to_string())
+print(f"\nN = {n}, null sum of deviations = {null_loss:.3f}, minimum sum of deviations = {min_loss:.3f}")
+print(f"Pseudo R2 = {1 - min_loss / null_loss:.4f}")
+
+# ค่าของฟังก์ชันวัตถุประสงค์เมื่อใช้ค่าคงที่และสัมประสิทธิ์ของ white ที่ Stata รายงาน
+b_alt = b50.copy()
+b_alt["const"], b_alt["white"] = 5.648891, 0.4987457
+print("\nObjective function at two solutions (second row: Stata output from the lecture slides)")
+print(f"  white = {b50['white']:.4f}, const = {b50['const']:.4f}: {min_loss:.4f}")
+print(f"  white = {b_alt['white']:.4f}, const = {b_alt['const']:.4f}: {check_loss(y - X @ b_alt, 0.50):.4f}")
+
+# %% [markdown]
+# ### 3.5 การตีความ
+#
+# ที่มัธยฐานแบบมีเงื่อนไข ผู้ที่มีประกันเสริมมี log รายจ่ายสูงกว่าผู้ที่ไม่มีประกันเสริม 0.277 เมื่อตัวแปรอื่นคงที่ ค่านี้คิดเป็นรายจ่ายมัธยฐานที่สูงกว่าประมาณร้อยละ 31.9 ตามสูตร $100\,(e^{0.277}-1)$ โรคเรื้อรังที่เพิ่มขึ้น 1 โรคสัมพันธ์กับ log รายจ่ายที่สูงขึ้น 0.394 หรือรายจ่ายมัธยฐานที่สูงขึ้นประมาณร้อยละ 48.3 ส่วนอายุที่เพิ่มขึ้น 1 ปีสัมพันธ์กับค่าที่สูงขึ้น 0.015 สำหรับ `white` ค่าประมาณเท่ากับ 0.500 แต่ช่วงความเชื่อมั่นกว้างตั้งแต่ 0.18 ถึง 0.82 เนื่องจากกลุ่มอ้างอิงมีจำนวนน้อย สัมประสิทธิ์ทั้ง 4 ค่ามีนัยสำคัญทางสถิติที่ระดับร้อยละ 1 ส่วนสัมประสิทธิ์ของ `female` เท่ากับ -0.088 และมีค่า p เท่ากับ 0.098 จึงไม่มีนัยสำคัญที่ระดับร้อยละ 5
+#
+# การถดถอยมัธยฐานชุดนี้มีคำตอบมากกว่า 1 ชุด ซึ่งต่างกันที่สัมประสิทธิ์ของ `white` และค่าคงที่ ผลลัพธ์ของ Stata ในสไลด์บรรยาย (ไฟล์ PDF) หน้า 8 รายงานค่าของ `white` เท่ากับ 0.4987 ขณะที่ statsmodels ให้ค่า 0.4997 แต่ฟังก์ชันวัตถุประสงค์มีค่าเท่ากันที่ทศนิยม 4 ตำแหน่ง กรณีเช่นนี้เกิดขึ้นได้ เนื่องจากฟังก์ชันวัตถุประสงค์ประกอบด้วยส่วนที่เป็นเส้นตรงต่อกัน จึงอาจมีช่วงที่ให้ค่าต่ำสุดเท่ากัน โดยเฉพาะเมื่อตัวแปรอธิบายส่วนใหญ่เป็นตัวแปรหุ่นหรือจำนวนนับ ทั้งนี้ สัมประสิทธิ์ของตัวแปรอีก 4 ตัวไม่เปลี่ยนแปลง
+#
+# ### 3.6 ข้อจำกัดและข้อควรระวัง
+#
+# standard error แบบ iid ไม่เหมาะสมเมื่อความแปรปรวนของค่าคลาดเคลื่อนไม่คงที่ ซึ่งหัวข้อที่ 5 จะแสดงว่าข้อมูลชุดนี้มีลักษณะดังกล่าว นอกจากนี้ ข้อมูลชุดนี้มาจากการสำรวจ มิใช่การทดลองแบบสุ่ม จึงจัดเป็น observational data ผู้ที่ซื้อประกันเสริมอาจมีสุขภาพ รายได้ หรือความต้องการใช้บริการแตกต่างจากผู้ที่ไม่ซื้อ ผลข้างต้นจึงเป็นความสัมพันธ์แบบมีเงื่อนไข และยังตีความเป็นผลเชิงสาเหตุของประกันเสริมไม่ได้
+
+# %% [markdown]
+# ## 4. การแปลงผลจากหน่วย log เป็นหน่วยดอลลาร์
+#
+# ### 4.1 แนวคิดและแบบจำลอง
+#
+# ผู้กำหนดนโยบายมักสนใจผลในหน่วยเงินมากกว่าหน่วย log คุณสมบัติในหัวข้อที่ 1.3 ทำให้ควอนไทล์ของรายจ่ายในหน่วยดอลลาร์เท่ากับ exponential ของควอนไทล์ในหน่วย log
+#
+# $$ Q_q(\text{totexp} \mid x) = \exp(x'\beta_q) $$
+#
+# ผลส่วนเพิ่ม (marginal effect) ของตัวแปรต่อเนื่อง $x_j$ คืออนุพันธ์ของฟังก์ชันนี้ และผลส่วนเพิ่มเฉลี่ย (average marginal effect: AME) คือค่าเฉลี่ยของอนุพันธ์ในตัวอย่าง
+#
+# $$ \text{AME}_j = \hat\beta_{q,j} \times \frac{1}{n}\sum_{i=1}^{n} \exp(x_i'\hat\beta_q) $$
+#
+# พจน์ค่าเฉลี่ยทางขวาเป็นตัวคูณ (multiplier) ที่ใช้ร่วมกันได้กับตัวแปรต่อเนื่องทุกตัว สำหรับตัวแปรหุ่น อนุพันธ์ไม่มีความหมาย เนื่องจากตัวแปรเปลี่ยนจาก 0 เป็น 1 เท่านั้น จึงต้องใช้ผลต่างแบบไม่ต่อเนื่อง (discrete change)
+#
+# $$ \Delta_j = \frac{1}{n}\sum_{i=1}^{n} \Big[\exp(x_i'\hat\beta_q)\big|_{x_{ij}=1} - \exp(x_i'\hat\beta_q)\big|_{x_{ij}=0}\Big] $$
+#
+# ### 4.2 ข้อสมมติ
+#
+# การแปลงค่าข้างต้นต้องการเพียงข้อสมมติว่า ควอนไทล์ของ log รายจ่ายเป็นเชิงเส้น จึงไม่ต้องใช้ตัวปรับ smearing ซึ่งเป็นค่าเฉลี่ยของ exponential ของส่วนเหลือ และใช้คูณค่าพยากรณ์เมื่อต้องการแปลงค่าเฉลี่ยของ log กลับเป็นค่าเฉลี่ยในหน่วยเดิม ทั้งนี้ การใช้ตัวปรับ smearing ค่าเดียวอยู่ภายใต้ข้อสมมติว่า ค่าเฉลี่ยของ $\exp(u)$ ไม่ขึ้นกับ $x$ หากค่าเฉลี่ยดังกล่าวขึ้นกับ $x$ ซึ่งอาจเกิดขึ้นในตัวอย่างนี้ เนื่องจากหัวข้อที่ 5 ตรวจพบ heteroskedasticity ต้องประมาณตัวปรับแบบมีเงื่อนไขตาม $x$
+#
+# ### 4.3 คำสั่งที่ใช้
+#
+# | รายการ | Stata | Python |
+# |---|---|---|
+# | ค่าพยากรณ์และตัวคูณ | `quietly predict xb`, `generate expxb = exp(xb)`, `summarize expxb` | `np.exp(X @ b50).mean()` |
+# | ผลต่างของตัวแปรหุ่น | คำนวณเพิ่มจากค่าพยากรณ์ | `discrete_change(b50, "suppins")` |
+#
+# ### 4.4 การอ่านผล
+#
+# ตารางแสดงผลในหน่วยดอลลาร์ต่อปี `totchr` และ `age` ใช้สัมประสิทธิ์คูณตัวคูณเช่นเดียวกับตัวแปรต่อเนื่อง ส่วนตัวแปรหุ่นใช้ผลต่างระหว่างการกำหนดให้ทุกคนมีค่า 1 กับการกำหนดให้ทุกคนมีค่า 0
+
+# %%
+expxb = np.exp(X @ b50)
 multiplier = expxb.mean()
-print(f"  Multiplier = E[exp(x'beta)] = {multiplier:.2f}")
-print(f"  AME of suppins in levels at q=0.50: {qr_models[0.50].params['suppins'] * multiplier:.2f}")
 
-# -----------------------------------------------------------------------
-# INTERPRETATION -- AME in Levels:
-# If the multiplier is, say, 3000, and beta_suppins(0.50) = 0.25, then:
-#     AME = 0.25 * 3000 = $750
-# This means supplementary insurance is associated with approximately $750
-# higher median expenditure.
-#
-# The multiplier is large because exp(.) maps from the log scale back to
-# the original dollar scale.  The AME gives stakeholders a tangible,
-# dollar-valued measure of the insurance effect at the median.
-#
-# You could repeat this calculation at other quantiles to see how the
-# dollar-level effect differs for low vs. high spenders.
-# -----------------------------------------------------------------------
 
-# ============================================================
-# PART 2: QUANTILE REGRESSION FOR GENERATED HETEROSKEDASTIC DATA
-# ============================================================
-# -----------------------------------------------------------------------
-# SIMULATION: WHY DO QR COEFFICIENTS VARY ACROSS QUANTILES?
-# -----------------------------------------------------------------------
-# This simulation creates data where we KNOW the true data-generating
-# process (DGP), so we can verify that QR correctly recovers the
-# quantile-specific parameters.
-#
-# The DGP is:
-#     y = 1 + 1*x2 + 1*x3 + u
-#     u = (0.1 + 0.5*x2) * e       where  e ~ N(0, 25)
-#     x2 ~ chi-squared(1),  x3 ~ N(0, 25)
-#
-# The key feature is that the error term u is MULTIPLICATIVELY
-# heteroskedastic: its standard deviation is proportional to (0.1 + 0.5*x2).
-# This means:
-#   - The variance of y increases with x2.
-#   - The CONDITIONAL QUANTILE of y given (x2, x3) is:
-#       Q_tau(y | x2, x3) = 1 + [1 + 0.5 * F^{-1}_e(tau)] * x2
-#                              + 1 * x3
-#                              + 0.1 * F^{-1}_e(tau)
-#     where F^{-1}_e(tau) is the tau-th quantile of the error e.
-#
-# So the coefficient on x2 DEPENDS ON tau:
-#     beta_x2(tau) = 1 + 0.5 * Q_e(tau)
-#
-# Meanwhile the coefficient on x3 is 1.0 at every quantile (because x3
-# does not interact with the error).
-#
-# This demonstrates the fundamental insight: QR coefficients vary across
-# quantiles when the error interacts with a regressor (a form of
-# heteroskedasticity / heterogeneous effects).  OLS, by contrast, only
-# recovers the mean coefficient which is 1.0 for both x2 and x3.
-#
-# Code details:
-#   - np.random.seed(10101) ensures reproducibility (same draws each run).
-#   - np.random.chisquare(1, n) draws x2 from the chi-squared(1)
-#     distribution (always positive, right-skewed).
-#   - 5 * np.random.randn(n) draws Normal(0, 25) for both x3 and e.
-#   - u = (0.1 + 0.5*x2) * e creates the heteroskedastic composite error.
-# -----------------------------------------------------------------------
-print("\n" + "=" * 60)
-print("PART 2: QR FOR GENERATED HETEROSKEDASTIC DATA")
-print("=" * 60)
+def discrete_change(b, var):
+    """ผลต่างเฉลี่ยของ exp(x'b) เมื่อตัวแปรหุ่นเปลี่ยนจาก 0 เป็น 1"""
+    return (np.exp(X.assign(**{var: 1}) @ b) - np.exp(X.assign(**{var: 0}) @ b)).mean()
 
-np.random.seed(10101)
-n = 10000
-x2 = np.random.chisquare(1, n)
-x3 = 5 * np.random.randn(n)
-e = 5 * np.random.randn(n)
+
+print(f"exp(xb): mean = {multiplier:.2f}, sd = {expxb.std():.2f}, min = {expxb.min():.2f}, max = {expxb.max():.2f}")
+rows = []
+for var in xvars:
+    if var in ("totchr", "age"):
+        rows.append([var, b50[var], "derivative", b50[var] * multiplier])
+    else:
+        rows.append([var, b50[var], "discrete change", discrete_change(b50, var)])
+ame = pd.DataFrame(rows, columns=["variable", "coef (log)", "method", "effect in dollars"]).set_index("variable")
+print("\nEffect on the conditional median of total expenditure")
+print(ame.round(3).to_string())
+print(f"\nsuppins: derivative formula would give {b50['suppins'] * multiplier:.2f}")
+print(f"totchr: average change for one additional condition = {(np.exp(X @ b50 + b50['totchr']) - expxb).mean():.2f}")
+
+# %% [markdown]
+# ### 4.5 การตีความ
+#
+# ตัวคูณมีค่าประมาณ 3,747 ดอลลาร์ ผลส่วนเพิ่มเฉลี่ยของ `totchr` จึงเท่ากับประมาณ 1,477 ดอลลาร์ต่อ 1 โรค ค่านี้เป็นอัตราการเปลี่ยนแปลงของมัธยฐานแบบมีเงื่อนไข จึงใกล้เคียงกับผลต่างของแบบจำลองเฉพาะเมื่อตัวแปรเปลี่ยนไปเล็กน้อย หากจำนวนโรคเรื้อรังเพิ่มขึ้นเต็ม 1 โรค มัธยฐานแบบมีเงื่อนไขจะสูงขึ้นประมาณ 1,811 ดอลลาร์โดยเฉลี่ย ส่วนการมีประกันเสริมสัมพันธ์กับมัธยฐานที่สูงกว่าประมาณ 1,005 ดอลลาร์ หากใช้สูตรอนุพันธ์กับตัวแปร `suppins` จะได้ประมาณ 1,038 ดอลลาร์ ซึ่งสูงกว่าผลต่างที่แท้จริงของแบบจำลอง ทั้งนี้ ตัวคูณข้างต้นต่างจากผลของ Stata ในสไลด์บรรยาย (ไฟล์ PDF) หน้า 8 (3,746.72) เพียงเล็กน้อย เนื่องจากค่าคงที่และสัมประสิทธิ์ของ `white` มีคำตอบมากกว่า 1 ชุดตามหัวข้อที่ 3.5
+#
+# ### 4.6 ข้อจำกัดและข้อควรระวัง
+#
+# ผลในหน่วยดอลลาร์แตกต่างกันตามลักษณะของแต่ละคน ผู้ที่มีโรคเรื้อรังมากมีค่า $\exp(x'\hat\beta_q)$ สูง จึงมีผลส่วนเพิ่มสูงตามไปด้วย ค่าเฉลี่ยเพียงค่าเดียวจึงสรุปความแตกต่างนี้ได้ไม่ครบถ้วน ทั้งนี้ ตัวคูณเปลี่ยนไปตามควอนไทล์ การคำนวณที่ควอนไทล์อื่นต้องใช้สัมประสิทธิ์และตัวคูณของควอนไทล์นั้น นอกจากนี้ ตารางแสดงเฉพาะค่าประมาณและไม่มี standard error ผลบางค่าจึงต้องอ่านอย่างระมัดระวัง ตัวอย่างเช่น ผลของ `female` เท่ากับประมาณ -333 ดอลลาร์ แต่สัมประสิทธิ์ในหน่วย log ไม่มีนัยสำคัญที่ระดับร้อยละ 5
+
+# %% [markdown]
+# ## 5. การเปรียบเทียบ OLS กับการถดถอยควอนไทล์
+#
+# ### 5.1 แนวคิดและแบบจำลอง
+#
+# การเปรียบเทียบสัมประสิทธิ์ของ OLS กับสัมประสิทธิ์ที่ควอนไทล์ 0.25, 0.50 และ 0.75 แสดงว่าความสัมพันธ์มีขนาดเท่ากันตลอดการแจกแจงหรือไม่ แบบจำลอง location-scale ซึ่งให้ตัวแปรอธิบายกำหนดทั้งระดับและการกระจายของตัวแปรตาม แสดงที่มาของความแตกต่างข้ามควอนไทล์ได้ดังนี้
+#
+# $$ y = x'\beta + (x'\alpha)\,\varepsilon, \qquad Q_q(y \mid x) = x'\big[\beta + \alpha\,F_\varepsilon^{-1}(q)\big] $$
+#
+# เวกเตอร์ $\beta$ กำหนดระดับ และเวกเตอร์ $\alpha$ กำหนดการกระจาย ตัวแปร $\varepsilon$ เป็นค่าคลาดเคลื่อนที่เป็นอิสระจาก $x$ และ $F_\varepsilon^{-1}(q)$ คือควอนไทล์ที่ $q$ ของ $\varepsilon$ สมการของควอนไทล์เป็นจริงเมื่อ $x'\alpha$ มีค่าเป็นบวก เนื่องจากการคูณด้วยจำนวนบวกไม่เปลี่ยนลำดับของค่า
+#
+# หากตัวแปรอธิบายไม่กระทบความแปรปรวน ค่า $\alpha_j$ ของตัวแปรนั้นเท่ากับศูนย์ และสัมประสิทธิ์จะเท่ากันทุกควอนไทล์ หากตัวแปรกระทบความแปรปรวนด้วย สัมประสิทธิ์จะเปลี่ยนไปตาม $q$ ดังนั้น การทดสอบความแปรปรวนไม่คงที่ในแบบจำลอง OLS จึงให้ข้อมูลเบื้องต้นว่า สัมประสิทธิ์ควอนไทล์มีแนวโน้มต่างกันหรือไม่
+#
+# ### 5.2 ข้อสมมติ
+#
+# การทดสอบ Breusch-Pagan มีสมมติฐานหลักว่าความแปรปรวนของค่าคลาดเคลื่อนคงที่ รูปแบบ iid ของการทดสอบคำนวณจาก $n R^2$ ของการถดถอยส่วนเหลือกำลังสองกับตัวแปรอธิบาย จึงไม่ต้องสมมติว่าค่าคลาดเคลื่อนมีการแจกแจงปกติ ส่วน standard error ของ OLS ในตารางใช้สูตรปกติซึ่งสมมติว่าความแปรปรวนคงที่ เช่นเดียวกับคำสั่ง `regress` ที่ไม่ระบุตัวเลือก สำหรับคอลัมน์ของการถดถอยควอนไทล์ ตารางใช้ standard error แบบ iid ตามค่าเริ่มต้นของ `qreg` ซึ่งไม่เหมาะสมเมื่อความแปรปรวนไม่คงที่ หัวข้อที่ 6 จึงใช้ bootstrap แทน
+#
+# ### 5.3 คำสั่งที่ใช้
+#
+# | รายการ | Stata | Python |
+# |---|---|---|
+# | OLS | `regress ltotexp suppins ...` | `sm.OLS(y, X).fit()` |
+# | QR ที่ควอนไทล์อื่น | `qreg ..., quantile(.25)` | `fit_qreg(y, X, 0.25)` |
+# | ตารางเปรียบเทียบ | `estimates table ..., b(%7.3f) se` | `stack_table(...)` ที่นิยามในเซลล์ถัดไป |
+# | การทดสอบ Breusch-Pagan | `estat hettest ..., iid` | `het_breuschpagan(ols.resid, X)` |
+#
+# ### 5.4 การอ่านผล
+#
+# แต่ละคอลัมน์คือ 1 แบบจำลอง บรรทัดแรกของตัวแปรคือสัมประสิทธิ์ บรรทัดที่ 2 คือ standard error สำหรับการทดสอบ Breusch-Pagan ค่า p ที่ต่ำแสดงว่าปฏิเสธสมมติฐานเรื่องความแปรปรวนคงที่
+
+# %%
+def stack_table(columns, labels):
+    """ตารางที่วาง standard error ไว้ใต้สัมประสิทธิ์; columns = {ชื่อแบบจำลอง: (b, se)}"""
+    index = [item for name in labels for item in (name, "  (se)")]
+    data = {title: np.column_stack([np.asarray(b), np.asarray(se)]).ravel() for title, (b, se) in columns.items()}
+    return pd.DataFrame(data, index=index)
+
+
+quantiles = [0.25, 0.50, 0.75]
+ols = sm.OLS(y, X).fit()
+qr = {q: fit_qreg(y, X, q) for q in quantiles}
+b_qr = np.array([np.asarray(qr[q].params) for q in quantiles])
+
+columns = {"OLS": (ols.params, ols.bse)}
+for i, q in enumerate(quantiles):
+    columns[f"QR_{int(q * 100)}"] = (b_qr[i], iid_se(y, X, q))
+print("OLS and quantile regression (coefficients with standard errors below)")
+print(stack_table(columns, names).round(3).to_string())
+
+pseudo_r2 = {q: 1 - check_loss(y - X @ qr[q].params, q) / check_loss(y - y.quantile(q), q) for q in quantiles}
+print("\nPseudo R2: " + ", ".join(f"q = {q:.2f}: {r:.4f}" for q, r in pseudo_r2.items()))
+print("\nPercent difference in expenditure associated with suppins, 100*(exp(b) - 1)")
+print("  " + ", ".join(f"q = {q:.2f}: {100 * np.expm1(b_qr[i, 1]):.1f}" for i, q in enumerate(quantiles)))
+
+bp_stat, bp_p, _, _ = het_breuschpagan(ols.resid, X)
+print(f"\nBreusch-Pagan test (iid version): chi2({k - 1}) = {bp_stat:.2f}, p = {bp_p:.4f}")
+
+# %% [markdown]
+# ### 5.5 การตีความ
+#
+# สัมประสิทธิ์ของ `suppins` ลดลงจาก 0.386 ที่ควอนไทล์ 0.25 เหลือ 0.277 ที่มัธยฐาน และ 0.149 ที่ควอนไทล์ 0.75 เมื่อแปลงเป็นร้อยละ ความแตกต่างของรายจ่ายระหว่างผู้มีและผู้ไม่มีประกันเสริมเท่ากับร้อยละ 47.1, 31.9 และ 16.1 ตามลำดับ ความสัมพันธ์ระหว่างประกันเสริมกับรายจ่ายในเชิงสัดส่วนจึงมีขนาดใหญ่กว่าในส่วนล่างของการแจกแจงแบบมีเงื่อนไข ทั้งนี้ ลำดับของผลในหน่วยดอลลาร์อาจต่างออกไป เนื่องจากระดับรายจ่ายในส่วนบนสูงกว่ามาก ส่วนค่าของ OLS เท่ากับ 0.257 เพียงค่าเดียว จึงไม่แสดงความแตกต่างนี้
+#
+# สัมประสิทธิ์ของ `totchr` ลดลงเช่นกันจาก 0.459 เหลือ 0.374 ส่วนสัมประสิทธิ์ของ `age` อยู่ระหว่าง 0.015 ถึง 0.018 ซึ่งแทบไม่เปลี่ยนแปลง สัมประสิทธิ์ของ `female` ติดลบทุกคอลัมน์ และค่าประมาณเปลี่ยนจาก -0.016 ที่ควอนไทล์ 0.25 เป็น -0.122 ที่ควอนไทล์ 0.75 ส่วนสัมประสิทธิ์ของ `white` ไม่มีทิศทางที่ชัดเจนและมี standard error สูง ค่า Pseudo R2 ลดลงจาก 0.129 ที่ควอนไทล์ 0.25 เหลือ 0.101 ที่มัธยฐาน และ 0.087 ที่ควอนไทล์ 0.75 ตัวแปรอธิบายชุดนี้จึงลดค่าของฟังก์ชันวัตถุประสงค์ในส่วนล่างได้เป็นสัดส่วนมากกว่าในส่วนบน
+#
+# การทดสอบ Breusch-Pagan ให้ค่า $\chi^2(5)$ เท่ากับ 71.38 และค่า p ต่ำกว่า 0.001 จึงปฏิเสธสมมติฐานเรื่องความแปรปรวนคงที่ ผลนี้สอดคล้องกับสัมประสิทธิ์ที่เปลี่ยนไปตามควอนไทล์
+#
+# ### 5.6 ข้อจำกัดและข้อควรระวัง
+#
+# สัมประสิทธิ์ที่ควอนไทล์ 0.25 แสดงความแตกต่างระหว่างกลุ่ม ณ ควอนไทล์ที่ 0.25 ของการแจกแจงแบบมีเงื่อนไข มิได้แสดงว่าประกันเสริมเปลี่ยนรายจ่ายของบุคคลที่มีรายจ่ายต่ำไปเท่าใด การตีความเป็นผลต่อรายบุคคลต้องมีข้อสมมติเพิ่มเติมว่า บุคคลเดิมคงอันดับเดิมในการแจกแจงทั้งเมื่อมีและไม่มีประกัน (rank invariance) ซึ่งข้อมูลชุดนี้ทดสอบโดยตรงไม่ได้ นอกจากนี้ ผู้ที่อยู่ส่วนล่างของการแจกแจงแบบมีเงื่อนไขคือผู้ที่มีรายจ่ายต่ำเมื่อเทียบกับคนที่มีลักษณะเดียวกัน จึงไม่จำเป็นต้องมีรายจ่ายต่ำเมื่อเทียบกับประชากรทั้งหมด
+
+# %% [markdown]
+# ## 6. Bootstrap standard error และการทดสอบข้ามควอนไทล์
+#
+# ### 6.1 แนวคิดและแบบจำลอง
+#
+# การทดสอบว่าสัมประสิทธิ์ต่างกันข้ามควอนไทล์หรือไม่ต้องใช้ความแปรปรวนร่วมระหว่างตัวประมาณค่าของแต่ละควอนไทล์ เนื่องจากตัวประมาณค่าทุกตัวคำนวณจากข้อมูลชุดเดียวกัน จึงไม่เป็นอิสระต่อกัน วิธี paired bootstrap ให้ความแปรปรวนร่วมนี้ได้ โดยสุ่มแถวข้อมูล $(y_i, x_i)$ แบบใส่คืนจำนวน $n$ แถว แล้วประมาณค่าทุกควอนไทล์จากตัวอย่างที่สุ่มได้ชุดเดียวกัน ทำเช่นนี้ $B$ รอบ แล้วคำนวณเมทริกซ์ความแปรปรวนร่วมจากค่าประมาณทั้งหมด
+#
+# $$ \hat V = \frac{1}{B-1}\sum_{b=1}^{B}(\hat\theta^{(b)} - \bar\theta)(\hat\theta^{(b)} - \bar\theta)', \qquad \theta = (\beta_{.25,j},\ \beta_{.50,j},\ \beta_{.75,j})' $$
+#
+# สมมติฐานหลักคือ $H_0: \beta_{.25,j} = \beta_{.50,j} = \beta_{.75,j}$ ซึ่งเขียนเป็นข้อจำกัด 2 ข้อในรูป $R\theta = 0$ โดยที่ $R = \begin{pmatrix} 1 & -1 & 0 \\ 1 & 0 & -1 \end{pmatrix}$ สถิติทดสอบต่อไปนี้มีการแจกแจงโดยประมาณเป็น $F(2,\ n-k)$ ภายใต้สมมติฐานหลัก
+#
+# $$ F = \frac{1}{2}\,(R\hat\theta)'\,(R\hat V R')^{-1}\,(R\hat\theta) $$
+#
+# ### 6.2 ข้อสมมติ
+#
+# paired bootstrap ต้องการข้อสมมติว่าหน่วยสังเกตเป็นอิสระต่อกัน แต่ไม่ต้องสมมติว่าความแปรปรวนคงที่ จึงเหมาะสมกับข้อมูลชุดนี้ ซึ่งการทดสอบ Breusch-Pagan ในหัวข้อที่ 5 ปฏิเสธสมมติฐานเรื่องความแปรปรวนคงที่
+#
+# ### 6.3 คำสั่งที่ใช้
+#
+# | รายการ | Stata | Python |
+# |---|---|---|
+# | bootstrap ที่ 1 ควอนไทล์ | `bsqreg ..., quant(.50) reps(400)` | `boot_qreg(y, X, [0.50], REPS, seed)` |
+# | bootstrap หลายควอนไทล์พร้อมกัน | `sqreg ..., q(.25 .50 .75) reps(400)` | `boot_qreg(y, X, quantiles, REPS, seed)` |
+# | การทดสอบความเท่ากัน | `test [q25=q50=q75]: suppins` | `equality_test(b_qr, draws, j, n - k)` |
+#
+# จำนวนรอบเริ่มต้นของ `bsqreg` และ `sqreg` คือ 20 รอบ ซึ่งน้อยเกินไปสำหรับการทดสอบ บทเรียนใช้ 400 รอบ และ notebook นี้ใช้ 400 รอบเช่นกัน เนื่องจากต้องแก้ปัญหาการถดถอยควอนไทล์ 1,200 ครั้ง จึงใช้ฟังก์ชัน `fast_qreg` ซึ่งแก้ปัญหา linear programming เดียวกันด้วยวิธี interior point และเร็วกว่าคำสั่งสำเร็จรูป
+
+# %%
+def fast_qreg(y, X, q, tol=1e-8, max_iter=60):
+    """การถดถอยควอนไทล์ด้วยวิธี interior point
+
+    ปัญหาคู่ (dual): max y'a  ภายใต้ X'a = (1-q)X'1 และ 0 <= a <= 1
+    ตัวคูณลากรองจ์ของข้อจำกัดคือสัมประสิทธิ์ของการถดถอยควอนไทล์
+    """
+
+    def step(v, dv):
+        # ความยาวก้าวสูงสุดที่ยังรักษาเครื่องหมายบวกของตัวแปร
+        fastest = np.max(-dv / v)
+        return min(1.0, 0.9995 / fastest) if fastest > 0 else 1.0
+
+    n_obs = len(y)
+    a = np.full(n_obs, 1.0 - q)
+    s = 1.0 - a
+    target = X.T @ a
+    lam = np.linalg.solve(X.T @ X, X.T @ -y)
+    r = -y - X @ lam
+    z = np.maximum(r, 0) + 1e-3
+    w = z - r
+    for _ in range(max_iter):
+        gap = a @ z + s @ w
+        if gap < tol * max(1.0, abs(y @ a)):
+            break
+        d = 1.0 / (z / a + w / s)
+        r = -y - X @ lam
+        XD = X.T * d
+        M = XD @ X
+        slack = target - X.T @ a
+        # ขั้นที่ 1: ทิศทางแบบ Newton
+        dl = np.linalg.solve(M, XD @ r + slack)
+        da = d * (X @ dl - r)
+        dz, dw = -z * (da / a + 1), -w * (-da / s + 1)
+        fp, fd = min(step(a, da), step(s, -da)), min(step(z, dz), step(w, dw))
+        # ขั้นที่ 2: ปรับทิศทางให้อยู่ใกล้แนวกลางของเซตคำตอบ
+        gap_new = (a + fp * da) @ (z + fd * dz) + (s - fp * da) @ (w + fd * dw)
+        mu = gap * (gap_new / gap) ** 3 / (2 * n_obs)
+        adj = mu * (1 / a - 1 / s) - da * dz / a - da * dw / s
+        dl = np.linalg.solve(M, XD @ (r - adj) + slack)
+        da2 = d * (X @ dl - r + adj)
+        dz2 = mu / a - z - z * da2 / a - da * dz / a
+        dw2 = mu / s - w + w * da2 / s + da * dw / s
+        fp, fd = min(step(a, da2), step(s, -da2)), min(step(z, dz2), step(w, dw2))
+        a, s = a + fp * da2, s - fp * da2
+        lam, z, w = lam + fd * dl, z + fd * dz2, w + fd * dw2
+    return -lam
+
+
+def boot_qreg(y, X, qs, reps, seed):
+    """paired bootstrap: ทุกควอนไทล์ใช้ตัวอย่างที่สุ่มได้ชุดเดียวกันในแต่ละรอบ ผลมีมิติ (reps, ควอนไทล์, ตัวแปร)"""
+    rng = np.random.default_rng(seed)
+    ya, Xa = np.asarray(y, dtype=float), np.asarray(X, dtype=float)
+    draws = np.empty((reps, len(qs), Xa.shape[1]))
+    for b in range(reps):
+        idx = rng.integers(0, len(ya), len(ya))
+        yb, Xb = ya[idx], Xa[idx]
+        for i, q in enumerate(qs):
+            draws[b, i] = fast_qreg(yb, Xb, q)
+    return draws
+
+
+def equality_test(b, draws, j, df_resid):
+    """ทดสอบว่าสัมประสิทธิ์ของตัวแปรที่ j เท่ากันทุกควอนไทล์ โดยใช้ความแปรปรวนร่วมจาก bootstrap"""
+    m = b.shape[0] - 1
+    R = np.column_stack([np.ones(m), -np.eye(m)])
+    V = np.cov(draws[:, :, j].T)
+    diff = R @ b[:, j]
+    F = diff @ np.linalg.solve(R @ V @ R.T, diff) / m
+    return F, m, stats.f.sf(F, m, df_resid)
+
+
+# เปรียบเทียบฟังก์ชันวัตถุประสงค์ของ fast_qreg กับ statsmodels
+Xa, ya = X.to_numpy(float), y.to_numpy(float)
+print("Objective function: statsmodels and fast_qreg")
+for i, q in enumerate(quantiles):
+    print(f"  q = {q:.2f}: {check_loss(ya - Xa @ b_qr[i], q):.4f}  {check_loss(ya - Xa @ fast_qreg(ya, Xa, q), q):.4f}")
+
+# %%
+REPS = 400
+draws = boot_qreg(y, X, quantiles, REPS, seed=10101)
+se_boot = draws.std(axis=0, ddof=1)
+
+columns = {f"q{int(q * 100)}": (b_qr[i], se_boot[i]) for i, q in enumerate(quantiles)}
+print(f"Simultaneous quantile regression, bootstrap standard errors ({REPS} replications)")
+print(stack_table(columns, names).round(4).to_string())
+
+corr = np.corrcoef(draws[:, :, 1].T)
+print("\nBootstrap correlation of the suppins coefficients")
+print(f"  (q25, q50) = {corr[0, 1]:.2f}, (q50, q75) = {corr[1, 2]:.2f}, (q25, q75) = {corr[0, 2]:.2f}")
+
+print("\nTest of equal coefficients at q = .25, .50, .75")
+for j, var in enumerate(names):
+    if var == "const":
+        continue
+    F, m, p = equality_test(b_qr, draws, j, n - k)
+    print(f"  {var:8s} F({m}, {n - k}) = {F:6.2f}, p = {p:.4f}")
+
+# %% [markdown]
+# ### 6.4 การอ่านผล
+#
+# เซลล์แรกเปรียบเทียบค่าของฟังก์ชันวัตถุประสงค์จาก statsmodels กับ `fast_qreg` ค่าจากทั้ง 2 วิธีเท่ากันในแต่ละควอนไทล์ แสดงว่าทั้ง 2 วิธีให้ค่าต่ำสุดเดียวกัน เซลล์ที่ 2 เริ่มด้วยตารางสัมประสิทธิ์และ bootstrap standard error ของแต่ละควอนไทล์ บรรทัดสหสัมพันธ์แสดงว่าตัวประมาณค่าข้ามควอนไทล์สัมพันธ์กันมากน้อยเพียงใด ส่วนตารางสุดท้ายรายงานค่า F และค่า p ของสมมติฐานว่าสัมประสิทธิ์เท่ากันทั้ง 3 ควอนไทล์ ตัวเลขจาก bootstrap เปลี่ยนไปเล็กน้อยตามเลขเริ่มต้นของการสุ่ม (seed)
+#
+# ### 6.5 การตีความ
+#
+# bootstrap standard error ของ `suppins` อยู่ที่ประมาณ 0.06 ทั้ง 3 ควอนไทล์ ใกล้เคียงกับ standard error แบบ iid ในหัวข้อที่ 5 สหสัมพันธ์ระหว่างควอนไทล์มีค่าเป็นบวก โดยอยู่ที่ประมาณ 0.5 สำหรับคู่ควอนไทล์ที่อยู่ติดกัน และต่ำกว่านั้นสำหรับควอนไทล์ 0.25 กับ 0.75 การทดสอบที่ถือว่าตัวประมาณค่าเป็นอิสระต่อกันจึงใช้ความแปรปรวนของผลต่างที่สูงเกินไป
+#
+# สำหรับ `suppins` ค่า F อยู่ที่ประมาณ 5 และค่า p ต่ำกว่า 0.05 จึงปฏิเสธสมมติฐานว่าสัมประสิทธิ์เท่ากันทั้ง 3 ควอนไทล์ที่ระดับนัยสำคัญร้อยละ 5 ผลลัพธ์ของ Stata ในสไลด์บรรยาย (ไฟล์ PDF) หน้า 11 คือ F(2, 2949) เท่ากับ 5.28 และค่า p เท่ากับ 0.0051 ซึ่งให้ข้อสรุปเดียวกัน ค่าจากโปรแกรมทั้ง 2 ต่างกันเล็กน้อย เนื่องจากใช้ตัวอย่าง bootstrap คนละชุด การทดสอบ `totchr` ปฏิเสธสมมติฐานหลักเช่นเดียวกัน ส่วน `age`, `female` และ `white` ไม่พบหลักฐานเพียงพอที่จะปฏิเสธสมมติฐานหลัก
+#
+# ### 6.6 ข้อจำกัดและข้อควรระวัง
+#
+# การไม่ปฏิเสธสมมติฐานหลักมิได้แสดงว่าสัมประสิทธิ์เท่ากัน โดยเฉพาะ `white` ซึ่งมี standard error สูงเนื่องจากกลุ่มอ้างอิงมีจำนวนน้อย การทดสอบในกรณีนี้จึงมีอำนาจการทดสอบ (power) ต่ำ นอกจากนี้ การทดสอบตัวแปรหลายตัวพร้อมกันเพิ่มโอกาสที่จะปฏิเสธสมมติฐานหลักอย่างน้อย 1 ข้อโดยบังเอิญ จึงควรกำหนดตัวแปรที่สนใจไว้ก่อนดูผล
+
+# %% [markdown]
+# ## 7. กราฟสัมประสิทธิ์ตามควอนไทล์
+#
+# ### 7.1 แนวคิด
+#
+# การรายงานเฉพาะ 3 ควอนไทล์อาจไม่แสดงรูปแบบทั้งหมด จึงนิยมประมาณค่าที่ควอนไทล์จำนวนมากแล้ววาดสัมประสิทธิ์เทียบกับ $q$ เซลล์ถัดไปประมาณค่าตั้งแต่ควอนไทล์ 0.05 ถึง 0.95 ห่างกันช่วงละ 0.05 รวม 19 แบบจำลอง
+#
+# ### 7.2 ข้อสมมติ
+#
+# แต่ละควอนไทล์ประมาณค่าแยกกันภายใต้ข้อสมมติว่าฟังก์ชันควอนไทล์เป็นเชิงเส้น แถบสีเป็นช่วงความเชื่อมั่นร้อยละ 95 แบบแยกทีละจุด (pointwise) คำสั่ง `grqreg` หลัง `bsqreg` ใช้ bootstrap standard error ส่วนเซลล์ถัดไปใช้ standard error แบบ kernel ซึ่งเป็นค่าเริ่มต้นของ statsmodels เพื่อลดเวลาคำนวณ ความกว้างของแถบจึงอาจต่างจากกราฟของ `grqreg` และควรถือเป็นค่าโดยประมาณ เนื่องจากวิธีนี้ไม่รองรับความแปรปรวนไม่คงที่ ขอบเขตความเชื่อมั่นของ OLS ในกราฟใช้สูตรปกติและมีข้อจำกัดเดียวกัน
+#
+# ### 7.3 คำสั่งที่ใช้
+#
+# | รายการ | Stata | Python |
+# |---|---|---|
+# | กราฟสัมประสิทธิ์ | `grqreg, cons ci ols olsci scale(1.1)` | วนซ้ำ `fit_qreg` แล้ววาดด้วย `ax.plot` และ `ax.fill_between` |
+#
+# ### 7.4 การอ่านผล
+#
+# เส้นทึบคือสัมประสิทธิ์ของการถดถอยควอนไทล์ เส้นประคือสัมประสิทธิ์ของ OLS และเส้นจุดคือขอบเขตความเชื่อมั่นร้อยละ 95 ของ OLS เส้นทึบที่เกือบเป็นแนวนอนสอดคล้องกับความสัมพันธ์ที่มีขนาดเท่ากันทุกควอนไทล์
+
+# %%
+q_grid = np.round(np.arange(0.05, 0.96, 0.05), 2)
+fits = [fit_qreg(y, X, q) for q in q_grid]
+coef = np.array([np.asarray(f.params) for f in fits])
+half = np.array([np.asarray(f.bse) for f in fits]) * tcrit
+ols_ci = ols.conf_int().to_numpy()
+
+titles = ["Intercept", "suppins", "totchr", "age", "female", "white"]
+fig, axes = plt.subplots(2, 3, figsize=(13, 7))
+for j, ax in enumerate(axes.ravel()):
+    ax.fill_between(q_grid, coef[:, j] - half[:, j], coef[:, j] + half[:, j], alpha=0.2, color="tab:blue", label="QR 95% CI")
+    ax.plot(q_grid, coef[:, j], color="tab:blue", linewidth=2, label="QR")
+    ax.axhline(ols.params.iloc[j], color="black", linestyle="--", linewidth=1.3, label="OLS")
+    for bound in ols_ci[j]:
+        ax.axhline(bound, color="black", linestyle=":", linewidth=1)
+    ax.set_title(titles[j])
+    ax.set_xlabel("Quantile")
+axes[0, 0].legend(fontsize=8)
+fig.suptitle("Quantile regression coefficients of ltotexp")
+plt.tight_layout()
+plt.show()
+
+show = pd.DataFrame(coef, index=q_grid, columns=names).loc[[0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95]]
+print("Coefficients at selected quantiles")
+print(show.round(3).to_string())
+
+# %% [markdown]
+# ### 7.5 การตีความ
+#
+# สัมประสิทธิ์ของ `suppins` มีแนวโน้มลดลงเมื่อควอนไทล์สูงขึ้น โดยอยู่ที่ประมาณ 0.4 ในส่วนล่างและเข้าใกล้ศูนย์ที่ควอนไทล์สูงสุด สัมประสิทธิ์ของ `totchr` ลดลงเช่นเดียวกัน โดยลดลงเร็วในช่วงควอนไทล์ต่ำ กล่าวคือ เมื่อวัดเป็นร้อยละของรายจ่าย ความสัมพันธ์กับจำนวนโรคเรื้อรังมีขนาดใหญ่กว่าในส่วนล่างของการแจกแจงแบบมีเงื่อนไข สัมประสิทธิ์ของ `age` ค่อนข้างคงที่ในช่วงส่วนใหญ่ของการแจกแจง แล้วลดลงใกล้ศูนย์ที่ควอนไทล์ 0.90 และ 0.95 สัมประสิทธิ์ของ `female` มีแนวโน้มลดลงและติดลบมากขึ้นในส่วนบน ส่วนเส้นของ `white` ไม่มีรูปแบบที่ชัดเจนและมีแถบความเชื่อมั่นกว้าง ส่วนค่าคงที่มีแนวโน้มเพิ่มขึ้นตามควอนไทล์ แต่ไม่ได้เพิ่มขึ้นทุกช่วง ค่านี้คือควอนไทล์แบบมีเงื่อนไขเมื่อตัวแปรอธิบายทุกตัวเท่ากับศูนย์ ซึ่งรวมถึงอายุ 0 ปีที่อยู่นอกช่วงของข้อมูล จึงไม่ควรตีความในเชิงเศรษฐศาสตร์
+#
+# ### 7.6 ข้อจำกัดและข้อควรระวัง
+#
+# แถบความเชื่อมั่นกว้างขึ้นที่ควอนไทล์ปลายทั้ง 2 ข้าง เนื่องจากมีข้อมูลน้อย จึงไม่ควรตีความการเปลี่ยนแปลงที่ปลายกราฟอย่างละเอียด นอกจากนี้ การที่แถบของ QR ครอบคลุมเส้น OLS หรือไม่ มิใช่การทดสอบความเท่ากันของสัมประสิทธิ์ เนื่องจากตัวประมาณค่าทั้ง 2 สัมพันธ์กัน การทดสอบที่เหมาะสมต้องประมาณค่า OLS และการถดถอยควอนไทล์จากตัวอย่าง bootstrap ชุดเดียวกันในแต่ละรอบ ตามแนวทางเดียวกับหัวข้อที่ 6 ซึ่งเปรียบเทียบเฉพาะสัมประสิทธิ์ระหว่างควอนไทล์ อีกประเด็นหนึ่งคือ เส้นควอนไทล์ที่ประมาณแยกกันอาจตัดกันได้ (quantile crossing) ณ ค่า $x$ ที่อยู่ห่างจากศูนย์กลางของข้อมูล
+
+# %% [markdown]
+# ## 8. การถดถอยควอนไทล์กับข้อมูลจำลองที่มีความแปรปรวนไม่คงที่
+#
+# ### 8.1 แนวคิดและแบบจำลอง
+#
+# ข้อมูลจำลองมีประโยชน์ เนื่องจากทราบค่าพารามิเตอร์ที่แท้จริง จึงเปรียบเทียบกับค่าประมาณได้ กระบวนการสร้างข้อมูล (data generating process: DGP) ของบทเรียนคือ
+#
+# $$ y = 1 + x_2 + x_3 + u, \qquad u = (0.1 + 0.5\,x_2)\,\varepsilon $$
+#
+# $$ x_2 \sim \chi^2(1), \qquad x_3 \sim N(0, 25), \qquad \varepsilon \sim N(0, 25) $$
+#
+# ความแปรปรวนของ $u$ ขึ้นกับ $x_2$ เท่านั้น ควอนไทล์แบบมีเงื่อนไขจึงเป็น
+#
+# $$ Q_q(y \mid x) = \big[1 + 0.1\,F_\varepsilon^{-1}(q)\big] + \big[1 + 0.5\,F_\varepsilon^{-1}(q)\big]\,x_2 + x_3 $$
+#
+# สัมประสิทธิ์ของ $x_3$ จึงเท่ากับ 1 ทุกควอนไทล์ ส่วนสัมประสิทธิ์ของ $x_2$ เพิ่มขึ้นตาม $q$ เนื่องจาก $F_\varepsilon^{-1}(q)$ เท่ากับ -3.372, 0 และ 3.372 ที่ควอนไทล์ 0.25, 0.50 และ 0.75 ค่าทางทฤษฎีของสัมประสิทธิ์ $x_2$ จึงเท่ากับ -0.686, 1 และ 2.686 ตามลำดับ
+#
+# ### 8.2 ข้อสมมติ
+#
+# ผลข้างต้นต้องการเงื่อนไขว่า $0.1 + 0.5\,x_2$ มีค่าเป็นบวกเสมอ การกำหนดให้ $x_2$ มีการแจกแจงแบบไคสแควร์ทำให้เงื่อนไขนี้เป็นจริง และค่า $\varepsilon$ ต้องเป็นอิสระจาก $x_2$ และ $x_3$
+#
+# ### 8.3 คำสั่งที่ใช้
+#
+# | รายการ | Stata | Python |
+# |---|---|---|
+# | สร้างข้อมูล | `rchi2(1)`, `5*rnormal(0)` | `rng.chisquare(1, N)`, `5 * rng.standard_normal(N)` |
+# | สัมประสิทธิ์ของ $x_2$ ที่คำนวณจากควอนไทล์ของ $\varepsilon$ ในตัวอย่าง | `1+.5*r(p25)` | `1 + 0.5 * np.quantile(e, q)` |
+# | robust standard error ของ OLS | `regress ..., vce(robust)` | `sm.OLS(...).fit(cov_type="HC1", use_t=True)` |
+# | bootstrap | `bsqreg ..., reps(400)` และ `sqreg ..., reps(400)` | `boot_qreg(...)` จำนวน 100 รอบ |
+#
+# บทเรียนใช้ 400 รอบ ส่วน notebook นี้ใช้ 100 รอบเพื่อให้เวลาคำนวณเหมาะสม เนื่องจากตัวอย่างมี 10,000 หน่วย
+#
+# ### 8.4 การอ่านผล
+#
+# เซลล์แรกแสดงสถิติพรรณนาและกราฟ 4 ภาพของข้อมูลจำลอง ค่าเฉลี่ยและส่วนเบี่ยงเบนมาตรฐานในตัวอย่างใกล้เคียงกับค่าของ DGP เช่น $x_2$ มีค่าเฉลี่ยใกล้ 1 และ $x_3$ มีส่วนเบี่ยงเบนมาตรฐานใกล้ 5 ภาพความหนาแน่นของ $u$ มียอดแหลมใกล้ศูนย์และมีหางยาวทั้ง 2 ด้าน เนื่องจากความแปรปรวนของ $u$ ต่างกันตามค่าของ $x_2$ ภาพของ $y$ กับ $x_2$ แสดงว่าจุดกระจายกว้างขึ้นเมื่อ $x_2$ สูงขึ้น ซึ่งเป็นลักษณะของความแปรปรวนไม่คงที่ ส่วนภาพของ $y$ กับ $x_3$ แสดงความสัมพันธ์เชิงเส้นทางบวก โดยความกว้างของการกระจายไม่เปลี่ยนไปตาม $x_3$ อย่างเป็นระบบ
+#
+# เซลล์ที่ 2 แสดงผลการประมาณค่า คอลัมน์ DGP คือค่าจากการแจกแจงของประชากร คอลัมน์ Sample e คือค่าที่คำนวณจากควอนไทล์ของ $\varepsilon$ ในตัวอย่างนี้ ส่วนคอลัมน์ Estimate คือค่าประมาณจากการถดถอยควอนไทล์
+
+# %%
+rng = np.random.default_rng(10101)
+N_SIM = 10_000
+x2 = rng.chisquare(1, N_SIM)
+x3 = 5 * rng.standard_normal(N_SIM)
+e = 5 * rng.standard_normal(N_SIM)
 u = (0.1 + 0.5 * x2) * e
-y_gen = 1 + 1 * x2 + 1 * x3 + u
+y_sim = 1 + x2 + x3 + u
 
-X_gen = sm.add_constant(np.column_stack([x2, x3]))
+sim = pd.DataFrame({"e": e, "x2": x2, "x3": x3, "u": u, "y": y_sim})
+print("Generated data")
+print(sim.agg(["count", "mean", "std", "min", "max"]).T.round(3).to_string())
 
-# -----------------------------------------------------------------------
-# ESTIMATION ON SIMULATED DATA
-# -----------------------------------------------------------------------
-# We estimate QR at tau = 0.25, 0.50, 0.75 and report the coefficient
-# on x2 and x3.
-#   - beta_x3 should be close to 1.0 at all three quantiles (since x3
-#     does not interact with the error).
-#   - beta_x2 should vary: it should be close to 1 + 0.5 * Q_e(tau)
-#     at each quantile tau.
-# -----------------------------------------------------------------------
-print("\n--- Quantile Regression for Generated Data ---")
-gen_results = {}
-for q in [0.25, 0.50, 0.75]:
-    model_gen = QuantReg(y_gen, X_gen).fit(q=q)
-    gen_results[q] = model_gen.params
-    print(f"  q={q}: beta_x2 = {model_gen.params[1]:.4f}, beta_x3 = {model_gen.params[2]:.4f}")
+fig, axes = plt.subplots(2, 2, figsize=(10, 7))
+kde = sm.nonparametric.KDEUnivariate(u)
+kde.fit()
+axes[0, 0].plot(kde.support, kde.density, linewidth=2)
+axes[0, 0].set(title="Kernel density of u", xlabel="u", ylabel="Density")
+quantile_plot(axes[0, 1], y_sim, "Quantiles of y")
+axes[0, 1].set_title("Quantile plot of y")
+axes[1, 0].scatter(x2, y_sim, s=5, alpha=0.4)
+axes[1, 0].set(title="y and x2", xlabel="x2", ylabel="y")
+axes[1, 1].scatter(x3, y_sim, s=5, alpha=0.4)
+axes[1, 1].set(title="y and x3", xlabel="x3", ylabel="y")
+plt.tight_layout()
+plt.show()
 
-# Predicted coefficients
-# -----------------------------------------------------------------------
-# COMPARISON: ESTIMATED vs. THEORETICALLY PREDICTED COEFFICIENTS
-# -----------------------------------------------------------------------
-# We compute the empirical quantiles of the error draws e at tau = 0.25,
-# 0.50, 0.75 using np.quantile.  Then the predicted coefficient on x2 is:
-#
-#     beta_x2(tau) = 1 + 0.5 * Q_e(tau)
-#
-# For e ~ N(0, 25):
-#   - Q_e(0.25) ~ -3.37  --> predicted beta_x2(0.25) ~ -0.69
-#   - Q_e(0.50) ~  0.00  --> predicted beta_x2(0.50) ~  1.00
-#   - Q_e(0.75) ~ +3.37  --> predicted beta_x2(0.75) ~  2.69
-#
-# The estimated QR coefficients should be close to these predicted values
-# (with n=10,000 they should be quite close).
-# -----------------------------------------------------------------------
-e_quantiles = np.quantile(e, [0.25, 0.50, 0.75])
-print(f"\n  Predicted coefficient of x2:")
-for q, eq in zip([0.25, 0.50, 0.75], e_quantiles):
-    pred = 1 + 0.5 * eq
-    print(f"    q={q}: predicted = {pred:.4f}, estimated = {gen_results[q][1]:.4f}")
+# %%
+REPS_SIM = 100
+sim_names = ["const", "x2", "x3"]
+X_sim = sm.add_constant(sim[["x2", "x3"]])
+ols_sim = sm.OLS(sim["y"], X_sim).fit()
+ols_rob = sm.OLS(sim["y"], X_sim).fit(cov_type="HC1", use_t=True)
+b_sim = np.array([np.asarray(fit_qreg(sim["y"], X_sim, q).params) for q in quantiles])
+draws_sim = boot_qreg(sim["y"], X_sim, quantiles, REPS_SIM, seed=20202)
+se_sim = draws_sim.std(axis=0, ddof=1)
 
-# -----------------------------------------------------------------------
-# INTERPRETATION -- Simulated Data Results:
-# 1) The coefficient on x3 should be very close to 1.0 at all quantiles,
-#    confirming that QR recovers the homogeneous effect correctly.
-#
-# 2) The coefficient on x2 should vary substantially across quantiles:
-#    negative at q=0.25, around 1 at q=0.50, and well above 1 at q=0.75.
-#    This confirms that QR captures the heterogeneous effect induced by
-#    the x2-error interaction.
-#
-# 3) OLS would give a single coefficient of approximately 1.0 for x2
-#    (the conditional mean effect).  It completely misses the fact that
-#    x2 has a negative effect on the lower quantiles and a strongly
-#    positive effect on the upper quantiles.
-#
-# This simulation is pedagogically powerful: it shows that QR is not
-# just a different estimator of the same parameter -- it estimates
-# DIFFERENT parameters (the quantile-specific slopes) that can tell a
-# richer story about the relationship between X and Y.
-# -----------------------------------------------------------------------
+columns = {"OLS": (ols_sim.params, ols_sim.bse), "OLS_Rob": (ols_rob.params, ols_rob.bse)}
+for i, q in enumerate(quantiles):
+    columns[f"QR_{int(q * 100)}"] = (b_sim[i], se_sim[i])
+print(f"Generated data: OLS and QR (bootstrap standard errors, {REPS_SIM} replications)")
+print(stack_table(columns, sim_names).round(3).to_string())
+r2_sim = [
+    1 - check_loss(sim["y"] - X_sim @ b_sim[i], q) / check_loss(sim["y"] - sim["y"].quantile(q), q)
+    for i, q in enumerate(quantiles)
+]
+print("\nPseudo R2: " + ", ".join(f"q = {q:.2f}: {r:.4f}" for q, r in zip(quantiles, r2_sim)))
 
-# ============================================================
-# PART 3: COUNT DATA MODELS
-# ============================================================
-# -----------------------------------------------------------------------
-# COUNT DATA REGRESSION: POISSON AND NEGATIVE BINOMIAL
-# -----------------------------------------------------------------------
-# Count data (0, 1, 2, ...) arises frequently in microeconometrics:
-# doctor visits, number of children, accident counts, patent filings, etc.
-# OLS is inappropriate for counts because:
-#   1) The outcome is non-negative and discrete -- OLS can predict
-#      negative or fractional values.
-#   2) The variance of counts typically depends on the mean (violating
-#      the constant-variance assumption).
-#
-# The Poisson regression model specifies:
-#     Y_i | X_i ~ Poisson( mu_i )
-#     where mu_i = exp( X_i' * beta )
-#
-# This implies E[Y|X] = Var[Y|X] = exp(X'beta).  The equality of mean
-# and variance is called "equidispersion" and is the key restriction of
-# the Poisson model.
-#
-# In practice, count data is almost always OVERDISPERSED: Var[Y|X] > E[Y|X].
-# The Negative Binomial (NB) model relaxes equidispersion by adding a
-# dispersion parameter alpha:
-#     Var[Y|X] = E[Y|X] + alpha * E[Y|X]^2    (NB2 parameterization)
-#
-# When alpha = 0 the NB reduces to Poisson.  When alpha > 0, the
-# variance exceeds the mean, accommodating overdispersion.
-#
-# An important practical point: even if the Poisson distributional
-# assumption is wrong, the Poisson pseudo-MLE estimator is still
-# consistent for beta as long as the conditional mean E[Y|X] = exp(X'beta)
-# is correctly specified.  This is the "quasi-Poisson" or "Poisson PML"
-# result (Gourieroux, Monfort, Trognon 1984; Wooldridge 2010).  Using
-# robust (sandwich / HC1) standard errors makes inference valid even
-# under overdispersion.
-#
-# In this Part we model doctor visits (docvis) as a function of:
-#   - private : private health insurance (0/1)
-#   - totchr  : total number of chronic conditions
-#   - age     : age in years
-#   - female  : gender indicator (1 = female)
-#   - white   : race indicator (1 = white)
-# -----------------------------------------------------------------------
-print("\n" + "=" * 60)
-print("PART 3: COUNT DATA (DOCTOR VISITS)")
-print("=" * 60)
+compare = pd.DataFrame(
+    {
+        "DGP": 1 + 0.5 * 5 * stats.norm.ppf(quantiles),
+        "Sample e": 1 + 0.5 * np.quantile(e, quantiles),
+        "Estimate": b_sim[:, 1],
+    },
+    index=[f"q = {q:.2f}" for q in quantiles],
+)
+print("\nCoefficient of x2")
+print(compare.round(3).to_string())
 
-# -----------------------------------------------------------------------
-# DATA LOADING AND SUMMARY STATISTICS
-# -----------------------------------------------------------------------
-# We load the doctor visits dataset and print summary statistics for the
-# key variables.  Pay close attention to:
-#   - docvis: the count outcome.  Check its mean, median, min, max, and
-#     standard deviation.  Counts often have a mass point at zero and a
-#     long right tail.
-#   - Dummy variable means tell you the sample composition (e.g., what
-#     fraction have private insurance, are female, etc.).
-# -----------------------------------------------------------------------
-df_count = pd.read_excel("Chap5_2_data.xlsx")
-print(f"\nSample size: {len(df_count)}")
-count_vars = ['docvis', 'private', 'totchr', 'age', 'female', 'white']
-print("\n--- Summary Statistics ---")
-print(df_count[count_vars].describe().round(3))
+print("\nTest of equal coefficients at q = .25 and q = .75")
+df_sim = N_SIM - 3
+for j in (1, 2):
+    F, m, p = equality_test(b_sim[[0, 2]], draws_sim[:, [0, 2], :], j, df_sim)
+    print(f"  {sim_names[j]}: F({m}, {df_sim}) = {F:.2f}, p = {p:.4f}")
 
-# Overdispersion check
-# -----------------------------------------------------------------------
-# OVERDISPERSION DIAGNOSTIC
-# -----------------------------------------------------------------------
-# The simplest overdispersion check is the ratio Var(Y) / Mean(Y).
-# Under Poisson: this ratio should be close to 1.
-# If the ratio >> 1, the data are overdispersed and:
-#   (a) Poisson standard errors (without robust correction) will be too
-#       small, leading to spuriously significant results.
-#   (b) A Negative Binomial model may fit better.
+# %% [markdown]
+# ### 8.5 การตีความ
 #
-# Note: This is an UNCONDITIONAL check (not conditioning on X).  The
-# conditional variance could behave differently.  But it is a useful
-# quick diagnostic.
-# -----------------------------------------------------------------------
-mean_y = df_count['docvis'].mean()
-var_y = df_count['docvis'].var()
-print(f"\n  Mean(docvis) = {mean_y:.3f}")
-print(f"  Var(docvis)  = {var_y:.3f}")
-print(f"  Var/Mean     = {var_y/mean_y:.3f} (>1 means overdispersion)")
+# ค่าประมาณของสัมประสิทธิ์ $x_2$ ติดลบที่ควอนไทล์ 0.25 ใกล้ 1 ที่มัธยฐาน และสูงกว่า 2 ที่ควอนไทล์ 0.75 ซึ่งใกล้เคียงกับค่าทางทฤษฎี ส่วนค่าประมาณของ $x_3$ ใกล้ 1 ทุกควอนไทล์ ค่า Pseudo R2 อยู่ระหว่าง 0.52 ถึง 0.56 การทดสอบปฏิเสธความเท่ากันของสัมประสิทธิ์ $x_2$ อย่างชัดเจน แต่ไม่ปฏิเสธความเท่ากันของสัมประสิทธิ์ $x_3$ ที่ระดับร้อยละ 5 ผลลัพธ์ของ Stata ในสไลด์บรรยาย (ไฟล์ PDF) หน้า 17 มีรูปแบบเดียวกัน โดยได้สัมประสิทธิ์ $x_2$ เท่ากับ -0.666, 0.986 และ 2.573 จากข้อมูลจำลองอีกชุดหนึ่ง
+#
+# OLS ให้สัมประสิทธิ์ของ $x_2$ ใกล้ 1 ซึ่งเป็นผลต่อค่าเฉลี่ยแบบมีเงื่อนไขที่ถูกต้อง แต่ไม่แสดงว่าส่วนล่างและส่วนบนของการแจกแจงเปลี่ยนไปในทิศทางต่างกัน นอกจากนี้ robust standard error ของ $x_2$ มีค่าประมาณ 3 เท่าของค่าตามสูตรปกติ เนื่องจากสูตรปกติสมมติว่าความแปรปรวนคงที่ ซึ่งไม่เป็นจริงใน DGP นี้
+#
+# ### 8.6 ข้อจำกัดและข้อควรระวัง
+#
+# ข้อมูลจำลองแสดงว่า สัมประสิทธิ์ที่เปลี่ยนไปตามควอนไทล์อาจเกิดจากการที่ตัวแปรอธิบายกระทบการกระจายของตัวแปรตาม แม้ค่าเฉลี่ยแบบมีเงื่อนไขเป็นเชิงเส้นและมีความชันเพียงค่าเดียว ตัวอย่างนี้ใช้ข้อมูลเพียงชุดเดียว ความต่างระหว่างค่าประมาณกับค่าทางทฤษฎีจึงมีความคลาดเคลื่อนจากการสุ่มรวมอยู่ด้วย และตัวเลขจะเปลี่ยนไปตาม seed
 
-# -----------------------------------------------------------------------
-# INTERPRETATION -- Overdispersion Check:
-# If Var/Mean is, say, 5 or 10, the data exhibit strong overdispersion.
-# This means:
-#   - The Poisson model's equidispersion assumption is violated.
-#   - Poisson MLE standard errors (without robust correction) would be
-#     much too small.  Using robust SE (as we do below with cov_type='HC1')
-#     corrects this problem.
-#   - The Negative Binomial model may provide a better distributional fit,
-#     though for coefficient estimation the robust Poisson is often
-#     sufficient.
-# -----------------------------------------------------------------------
+# %% [markdown]
+# ## 9. ข้อมูลนับ: จำนวนครั้งที่พบแพทย์
+#
+# ### 9.1 แนวคิดและแบบจำลอง
+#
+# จำนวนครั้งที่พบแพทย์เป็นจำนวนเต็มที่ไม่ติดลบ แบบจำลองมาตรฐานจึงกำหนดค่าเฉลี่ยแบบมีเงื่อนไขในรูป exponential ซึ่งให้ค่าเป็นบวกเสมอ
+#
+# $$ E[y \mid x] = \mu = \exp(x'\beta) $$
+#
+# แบบจำลอง Poisson กำหนดให้ความแปรปรวนแบบมีเงื่อนไขเท่ากับค่าเฉลี่ย ส่วนแบบจำลอง negative binomial (NB2) เพิ่มพารามิเตอร์การกระจาย (dispersion parameter) $\alpha$
+#
+# $$ \mathrm{Var}[y \mid x] = \mu + \alpha\,\mu^2 $$
+#
+# หาก $\alpha$ มากกว่าศูนย์ ความแปรปรวนแบบมีเงื่อนไขจะสูงกว่าค่าเฉลี่ย ลักษณะนี้เรียกว่า overdispersion พารามิเตอร์ $\alpha$ ต้องประมาณพร้อมกับ $\beta$ ด้วยวิธีความควรจะเป็นสูงสุด (maximum likelihood) การกำหนดค่า $\alpha$ ไว้ล่วงหน้าทำให้น้ำหนักของข้อมูลแต่ละหน่วยและค่าประมาณเปลี่ยนไป
+#
+# ### 9.2 ข้อสมมติ
+#
+# ตัวประมาณค่า Poisson ยังคงมีความสอดคล้อง (consistent) หากกำหนดค่าเฉลี่ยแบบมีเงื่อนไขถูกต้อง แม้การแจกแจงไม่ใช่ Poisson แต่ต้องใช้ robust standard error สำหรับ negative binomial แบบ NB2 ตัวประมาณค่าของ $\beta$ ยังคงมีความสอดคล้องเช่นเดียวกัน หากกำหนดค่าเฉลี่ยแบบมีเงื่อนไขถูกต้อง ส่วนการตีความ $\alpha$ และความน่าจะเป็นของแต่ละจำนวนครั้งต้องอาศัยการแจกแจงที่ถูกต้องด้วย
+#
+# การตรวจสอบ overdispersion ต้องพิจารณาความแปรปรวนแบบมีเงื่อนไข อัตราส่วนระหว่างความแปรปรวนกับค่าเฉลี่ยของ $y$ ที่ไม่ได้ควบคุม $x$ รวมความแตกต่างที่ $x$ อธิบายได้ไว้ด้วย จึงใช้สรุปโดยลำพังไม่ได้ เซลล์ต่อไปนี้ใช้การถดถอยช่วย (auxiliary regression) จากค่าพยากรณ์ของ Poisson โดยไม่มีค่าคงที่
+#
+# $$ \frac{(y_i - \hat\mu_i)^2 - y_i}{\hat\mu_i} = \alpha\,\hat\mu_i + \text{error} $$
+#
+# สมมติฐานหลักคือ $\alpha$ เท่ากับศูนย์ ซึ่งหมายถึงความแปรปรวนแบบมีเงื่อนไขเท่ากับค่าเฉลี่ย
+#
+# ### 9.3 คำสั่งที่ใช้
+#
+# | รายการ | Stata | Python |
+# |---|---|---|
+# | Poisson | `poisson docvis ..., vce(robust)` | `sm.Poisson(yc, Xc).fit(cov_type="HC0")` |
+# | negative binomial | `nbreg docvis i.private totchr age i.female i.white, vce(robust)` | `sm.NegativeBinomial(yc, Xc).fit(cov_type="HC0")` |
+# | marginal effect ที่ค่าเฉลี่ยของตัวแปร | `margins, dydx(*) atmean noatlegend` | `nb.get_margeff(at="mean", dummy=True)` |
+#
+# ### 9.4 การอ่านผล
+#
+# สัมประสิทธิ์ของแบบจำลองทั้ง 2 อยู่ในหน่วย log ของค่าเฉลี่ย ส่วน marginal effect อยู่ในหน่วยจำนวนครั้งต่อปี คำนวณที่ค่าเฉลี่ยของตัวแปรอธิบายทุกตัว ตัวแปรหุ่นใช้ผลต่างแบบไม่ต่อเนื่อง ส่วน standard error ของ marginal effect คำนวณด้วย delta method ทั้งนี้ Stata คูณเมทริกซ์ความแปรปรวนแบบ robust ด้วย $n/(n-1)$ ส่วน statsmodels ไม่ได้คูณ ความแตกต่างจึงเล็กมากในตัวอย่างขนาดนี้
 
-# --- Poisson regression ---
-# -----------------------------------------------------------------------
-# POISSON REGRESSION
-# -----------------------------------------------------------------------
-# We estimate:
-#     E[docvis | X] = exp( beta_0 + beta_1*private + beta_2*totchr
-#                          + beta_3*age + beta_4*female + beta_5*white )
-#
-# Code details:
-#   - sm.GLM(..., family=sm.families.Poisson()) fits a Poisson GLM via
-#     iteratively reweighted least squares (IRLS), which is equivalent to
-#     maximum likelihood for the exponential family.
-#   - .fit(cov_type='HC1') requests robust (Huber-White sandwich) standard
-#     errors.  This is crucial because, as noted above, the Poisson
-#     equidispersion assumption almost certainly fails.  The robust SE
-#     remain valid as long as the mean specification is correct.
-#
-# Coefficient interpretation:
-#   - In the Poisson model, beta_j is a SEMI-ELASTICITY with respect to
-#     the conditional mean:
-#         d ln E[Y|X] / dX_j = beta_j
-#     A one-unit increase in X_j multiplies the expected count by
-#     exp(beta_j).  For small beta_j, this is approximately a
-#     100*beta_j percent change.
-#   - For a dummy variable (e.g., private), the proportional change is
-#     exactly exp(beta_private) - 1.
-# -----------------------------------------------------------------------
-print("\n--- Poisson Regression ---")
-model_pois = sm.GLM(
-    df_count['docvis'],
-    sm.add_constant(df_count[['private', 'totchr', 'age', 'female', 'white']]),
-    family=sm.families.Poisson()
-).fit(cov_type='HC1')
-print(model_pois.summary2().tables[1].round(4))
+# %%
+dc = pd.read_excel(data_path("Chap5_2_data.xlsx"))
+cvars = ["private", "totchr", "age", "female", "white"]
+print(dc[["docvis"] + cvars].agg(["count", "mean", "std", "min", "max"]).T.round(4).to_string())
+yc = dc["docvis"]
+print(f"\nQuartiles of docvis: {yc.quantile([0.25, 0.50, 0.75]).tolist()}")
+print(f"Share of zeros: {100 * (yc == 0).mean():.1f}%; share above 40 visits: {100 * (yc > 40).mean():.1f}%")
+print(f"Unconditional variance / mean: {yc.var():.2f} / {yc.mean():.2f} = {yc.var() / yc.mean():.2f}")
 
-# -----------------------------------------------------------------------
-# INTERPRETATION -- Poisson Results:
-# Look at the sign, magnitude, and significance of each coefficient:
-#   - private > 0: individuals with private insurance visit the doctor
-#     more (possible moral hazard or access effect).
-#   - totchr > 0: more chronic conditions --> more doctor visits (as
-#     expected -- sicker people see doctors more).
-#   - female > 0: women tend to have more doctor visits (consistent with
-#     health utilization literature).
-#
-# Remember these are log-link coefficients.  To convert to a percentage
-# effect: exp(beta) - 1.  For example, if beta_private = 0.30, then
-# exp(0.30) - 1 = 0.35, meaning private insurance is associated with
-# 35% more doctor visits.
-# -----------------------------------------------------------------------
+# %%
+Xc = sm.add_constant(dc[cvars])
+cnames = ["const"] + cvars
+poisson = sm.Poisson(yc, Xc).fit(disp=0, cov_type="HC0")
+nb = sm.NegativeBinomial(yc, Xc).fit(method="newton", disp=0, maxiter=200, cov_type="HC0")
 
-# --- Negative Binomial regression ---
-# -----------------------------------------------------------------------
-# NEGATIVE BINOMIAL REGRESSION
-# -----------------------------------------------------------------------
-# The NB model relaxes the Poisson equidispersion restriction by adding
-# a dispersion parameter.  In statsmodels' GLM interface:
-#   - sm.families.NegativeBinomial(alpha=1.0) specifies the NB2
-#     parameterization with a fixed dispersion parameter alpha = 1.0.
-#     (In a fully specified NB model, alpha is estimated jointly with
-#     beta; the GLM interface requires it to be pre-specified.  For full
-#     MLE with estimated alpha, use sm.NegativeBinomial() from the
-#     discrete module instead.)
-#   - cov_type='HC1' provides robust standard errors.
-#
-# With alpha = 1.0, the NB2 variance function is:
-#     Var[Y|X] = mu + alpha * mu^2 = mu + mu^2
-#
-# If the true overdispersion is much higher or lower than alpha=1.0,
-# the variance function will be misspecified.  However, with robust SE,
-# inference on beta remains valid as long as the mean is correct
-# (same quasi-likelihood logic as Poisson PML).
-# -----------------------------------------------------------------------
-print("\n--- Negative Binomial Regression ---")
-model_nb = sm.GLM(
-    df_count['docvis'],
-    sm.add_constant(df_count[['private', 'totchr', 'age', 'female', 'white']]),
-    family=sm.families.NegativeBinomial(alpha=1.0)
-).fit(cov_type='HC1')
-print(model_nb.summary2().tables[1].round(4))
+# การถดถอยช่วยสำหรับทดสอบ overdispersion แบบมีเงื่อนไข
+mu = np.asarray(poisson.predict(Xc))
+aux = sm.OLS(((yc - mu) ** 2 - yc) / mu, mu).fit(cov_type="HC0")
+print("Conditional overdispersion test after Poisson")
+print(f"  alpha = {aux.params.iloc[0]:.3f}, z = {aux.tvalues.iloc[0]:.2f}, p = {aux.pvalues.iloc[0]:.4f}")
 
-# -----------------------------------------------------------------------
-# INTERPRETATION -- Negative Binomial Results:
-# Compare NB coefficients and standard errors to the Poisson results:
-#   - Coefficients should be similar if the conditional mean specification
-#     is the same (both use the log link).  Differences arise because the
-#     NB likelihood weights observations differently.
-#   - NB standard errors are often LARGER than robust Poisson SE, because
-#     the NB explicitly models the extra-Poisson variation.
-#
-# If coefficients are very similar between Poisson (robust) and NB, this
-# is reassuring: the mean model appears stable across different variance
-# assumptions.
-#
-# In practice, many applied researchers report Poisson with robust SE as
-# their primary specification and NB as a robustness check.
-# -----------------------------------------------------------------------
+columns = {
+    "Poisson": (poisson.params, poisson.bse),
+    "NegBin": (nb.params.loc[cnames], nb.bse.loc[cnames]),
+}
+print("\nCoefficients with robust standard errors below")
+print(stack_table(columns, cnames).round(4).to_string())
+print(f"\nNegBin alpha = {nb.params['alpha']:.4f} (se {nb.bse['alpha']:.4f})")
+print(f"Log likelihood: Poisson {poisson.llf:.1f}, NegBin {nb.llf:.1f}")
 
-# --- Marginal effects (at the mean) ---
-# -----------------------------------------------------------------------
-# MARGINAL EFFECTS AT THE MEAN (MEM)
-# -----------------------------------------------------------------------
-# In nonlinear models like Poisson, the raw coefficient beta_j is NOT
-# the marginal effect dE[Y|X]/dX_j.  The marginal effect depends on
-# the level of ALL covariates because:
-#
-#     E[Y|X] = exp(X'beta)
-#     dE[Y|X]/dX_j = beta_j * exp(X'beta) = beta_j * E[Y|X]
-#
-# One common summary is the Marginal Effect at the Mean (MEM): evaluate
-# the marginal effect at the sample mean of every covariate.
-#
-#     MEM_j = beta_j * exp( Xbar' * beta )
-#
-# Code details:
-#   - X_mean = ... .mean() computes the sample mean of each covariate
-#     (including the constant, whose mean is 1).
-#   - mu_mean = np.exp(model_pois.params @ X_mean) computes the predicted
-#     count at the mean covariate values.  The @ operator is matrix
-#     multiplication (dot product here).
-#   - me = beta_j * mu_mean gives the MEM for covariate j.
-#
-# MEM tells you: "For an individual at the sample average of all
-# covariates, a one-unit increase in X_j raises the expected number
-# of doctor visits by MEM_j."
-#
-# Alternative: Average Marginal Effect (AME) = (1/n) SUM_i [beta_j * mu_i].
-# AME averages the marginal effect over all individuals, which is often
-# more representative.  MEM and AME are usually similar but can differ
-# when the covariate distribution is skewed.
-# -----------------------------------------------------------------------
-print("\n--- Marginal Effects at the Mean (Poisson) ---")
-X_mean = sm.add_constant(df_count[['private', 'totchr', 'age', 'female', 'white']]).mean()
-mu_mean = np.exp(model_pois.params @ X_mean)
-print(f"  Predicted count at means: {mu_mean:.3f}")
-for var in ['private', 'totchr', 'age', 'female', 'white']:
-    me = model_pois.params[var] * mu_mean
-    print(f"  dE[Y]/d({var}) = {me:.4f}")
+margins = nb.get_margeff(at="mean", dummy=True)
+me_nb = pd.DataFrame(
+    {"dy/dx": margins.margeff, "se": margins.margeff_se, "z": margins.tvalues, "p": margins.pvalues}, index=cvars
+)
+me_nb["ci low"], me_nb["ci high"] = me_nb["dy/dx"] - 1.96 * me_nb["se"], me_nb["dy/dx"] + 1.96 * me_nb["se"]
+print("\nNegBin marginal effects at the means (visits per year)")
+print(me_nb.round(4).to_string())
+mu_bar = np.exp(Xc.mean() @ nb.params[cnames])
+print(f"\ntotchr: change for one additional condition at the means = {mu_bar * np.expm1(nb.params['totchr']):.3f}")
 
-# -----------------------------------------------------------------------
-# INTERPRETATION -- Marginal Effects:
-# The predicted count at the means (mu_mean) tells you the expected
-# number of doctor visits for a "representative" individual whose
-# covariates are all at their sample means.  Note that this hypothetical
-# individual may not actually exist (e.g., if private has mean 0.45,
-# the "mean individual" has 0.45 of an insurance policy, which is not
-# real).
+# %% [markdown]
+# ### 9.5 การตีความ
 #
-# The marginal effect of totchr tells you how many additional doctor
-# visits one extra chronic condition generates for this representative
-# individual.  If beta_totchr = 0.20 and mu_mean = 4.0, then
-# ME_totchr = 0.80: one more chronic condition adds about 0.8 visits.
+# ตัวอย่างมี 3,677 คน ค่าเฉลี่ยของจำนวนครั้งที่พบแพทย์เท่ากับ 6.82 ครั้ง ส่วนค่ามัธยฐานเท่ากับ 5 ครั้ง ผู้ที่ไม่ได้พบแพทย์เลยมีร้อยละ 10.9 และผู้ที่พบแพทย์มากกว่า 40 ครั้งมีร้อยละ 0.5 การแจกแจงจึงเบ้ขวามาก
 #
-# For dummy variables (private, female, white), the MEM is an
-# approximation.  A more precise approach for dummies is to compute:
-#     Delta = exp(X_mean' beta with D=1) - exp(X_mean' beta with D=0)
-# which is the discrete change in the expected count.  For small
-# coefficients the MEM approximation is close.
-# -----------------------------------------------------------------------
+# การทดสอบแบบมีเงื่อนไขให้ค่า $\alpha$ เท่ากับ 0.735 และปฏิเสธสมมติฐานหลักที่ระดับร้อยละ 1 ค่าประมาณ $\alpha$ จาก negative binomial เท่ากับ 0.662 ซึ่งให้ข้อสรุปในทิศทางเดียวกันว่ามี overdispersion แบบมีเงื่อนไข ภายใต้ค่าเฉลี่ยที่กำหนดไว้ ส่วนอัตราส่วนระหว่างความแปรปรวนกับค่าเฉลี่ยที่ยังไม่ได้ควบคุมตัวแปรอธิบายเท่ากับ 8.02 ซึ่งเป็นเพียงข้อมูลเบื้องต้น
+#
+# ค่า log likelihood เพิ่มจาก -15,256.8 ใน Poisson เป็น -10,634.2 ใน negative binomial ซึ่งมีพารามิเตอร์เพิ่มขึ้นเพียง 1 ตัว แบบจำลองหลังจึงสอดคล้องกับการแจกแจงของข้อมูลมากกว่า สัมประสิทธิ์ของ `private` เท่ากับ 0.143 ใน Poisson และ 0.172 ใน negative binomial ซึ่งต่างกันไม่มากเมื่อเทียบกับ standard error
+#
+# marginal effect ของ `private` เท่ากับ 1.08 ผู้ที่มีประกันเอกชนจึงมีจำนวนครั้งที่คาดว่าจะพบแพทย์สูงกว่าประมาณ 1.1 ครั้งต่อปี ณ ค่าเฉลี่ยของตัวแปรอื่น marginal effect ของ `totchr` เท่ากับ 1.89 ครั้งต่อ 1 โรค ซึ่งเป็นอัตราการเปลี่ยนแปลง ณ ค่าเฉลี่ยของตัวแปรอธิบาย หากจำนวนโรคเรื้อรังเพิ่มขึ้นเต็ม 1 โรค ค่าเฉลี่ยแบบมีเงื่อนไขจะสูงขึ้นประมาณ 2.2 ครั้ง marginal effect ของ `private` และ `totchr` มีนัยสำคัญที่ระดับร้อยละ 1 ส่วนสัมประสิทธิ์ของ `female` ติดลบในแบบจำลองทั้ง 2 แต่ไม่มีนัยสำคัญที่ระดับร้อยละ 10 และผลของ `white` ไม่มีนัยสำคัญเช่นกัน สำหรับ `age` marginal effect เท่ากับ 0.034 ครั้งต่ออายุ 1 ปี ซึ่งมีนัยสำคัญที่ระดับร้อยละ 10 แต่ไม่มีนัยสำคัญที่ระดับร้อยละ 5
+#
+# ### 9.6 ข้อจำกัดและข้อควรระวัง
+#
+# แบบจำลองทั้ง 2 อธิบายค่าเฉลี่ยแบบมีเงื่อนไขเพียงค่าเดียว รูปแบบของควอนไทล์อื่นจึงถูกกำหนดโดยการแจกแจงที่เลือกไว้ล่วงหน้า การเลือกประกันเอกชนอาจสัมพันธ์กับสุขภาพและความต้องการใช้บริการที่ไม่ได้สังเกต ผลของ `private` จึงมิใช่ผลเชิงสาเหตุ หากไม่มีข้อสมมติเพิ่มเติม
 
-# --- Quantile count regression (jittered) ---
-# -----------------------------------------------------------------------
-# JITTERED QUANTILE REGRESSION FOR COUNT DATA
-# -----------------------------------------------------------------------
-# Standard quantile regression is designed for continuous outcomes.  When
-# the outcome is a count (integer-valued), the conditional quantile
-# function is a step function, and the standard QR estimator can behave
-# erratically (multiple solutions, poor inference).
+# %% [markdown]
+# ## 10. การถดถอยควอนไทล์สำหรับข้อมูลนับ
 #
-# The jittering approach (Machado and Santos Silva 2005) is a simple and
-# effective workaround:
+# ### 10.1 แนวคิดและแบบจำลอง
 #
-#     Y_jittered = Y + U,    where U ~ Uniform(0, 1)
+# ควอนไทล์ของตัวแปรไม่ต่อเนื่องเป็นฟังก์ชันขั้นบันได แม้สามารถหาค่าต่ำสุดของฟังก์ชันวัตถุประสงค์จาก $y$ โดยตรงได้ แต่การอนุมานทางสถิติแบบมาตรฐานของการถดถอยควอนไทล์ต้องการตัวแปรตามที่มีความหนาแน่นต่อเนื่อง จึงใช้กับข้อมูลนับโดยตรงไม่ได้ Machado and Santos Silva (2005) เสนอให้แปลงข้อมูลนับเป็นตัวแปรต่อเนื่องด้วย jittering ซึ่งเป็นการบวกค่าสุ่มที่มีการแจกแจงสม่ำเสมอ (uniform distribution)
 #
-# Adding Uniform(0,1) noise makes the outcome continuous while preserving
-# the ordering (since the noise is less than 1).  We then apply standard
-# QR to Y_jittered.
+# $$ z = y + u, \qquad u \sim U(0,1) $$
 #
-# This lets us explore heterogeneous covariate effects across the
-# distribution of doctor visits -- analogous to what we did for medical
-# expenditures in Part 1, but now with a count outcome.
+# เนื่องจาก $y$ ไม่ติดลบ ควอนไทล์ของ $z$ จึงมีค่าไม่ต่ำกว่า $q$ แบบจำลองจึงกำหนดเป็น
 #
-# Code details:
-#   - np.random.seed(10101) ensures the same jitter draws each run.
-#   - df_count['docvis_jitter'] = df_count['docvis'] + np.random.uniform(...)
-#     adds the uniform noise.
-#   - We then run standard QuantReg on the jittered outcome at q=0.50
-#     and q=0.75.
+# $$ Q_q(z \mid x) = q + \exp(x'\beta_q) $$
 #
-# Caveat: Because we are adding random noise, the exact results depend
-# on the random seed.  For more robust inference, one can repeat the
-# jittering many times and average the results (a "smooth jittering"
-# approach).  Here we use a single draw for simplicity.
+# คุณสมบัติ equivariance ในหัวข้อที่ 1.3 ทำให้ควอนไทล์ของตัวแปรที่แปลงแล้วเป็นเชิงเส้น กล่าวคือ $Q_q(T(z;q) \mid x) = x'\beta_q$ จึงประมาณค่าได้ด้วยการถดถอยควอนไทล์เชิงเส้นของตัวแปรต่อไปนี้
 #
-# We focus on q=0.50 and q=0.75 rather than q=0.25 because many
-# individuals have zero doctor visits, so the lower quantiles may be
-# at or near zero, making the regression uninformative at those quantiles.
-# -----------------------------------------------------------------------
-print("\n--- Quantile Regression on Jittered Counts ---")
-np.random.seed(10101)
-df_count['docvis_jitter'] = df_count['docvis'] + np.random.uniform(size=len(df_count))
+# $$ T(z; q) = \begin{cases} \ln(z - q) & \text{if } z > q \\ \ln(\zeta) & \text{if } z \le q \end{cases} $$
+#
+# ค่า $\zeta$ เป็นจำนวนบวกขนาดเล็ก การประมาณค่าทำซ้ำ $m$ รอบด้วยค่า $u$ ชุดใหม่ แล้วเฉลี่ยสัมประสิทธิ์เป็น $\bar\beta_q$ เพื่อลดความคลาดเคลื่อนที่เกิดจากค่าสุ่ม จากนั้นแปลงกลับเป็นควอนไทล์ของจำนวนครั้งด้วยสูตร
+#
+# $$ \hat Q_q(y \mid x) = \big\lceil q + \exp(x'\bar\beta_q) - 1 \big\rceil $$
+#
+# เครื่องหมาย $\lceil \cdot \rceil$ หมายถึงจำนวนเต็มที่น้อยที่สุดซึ่งไม่ต่ำกว่าค่าที่อยู่ในเครื่องหมาย
+#
+# ### 10.2 ข้อสมมติและ standard error
+#
+# วิธีนี้ต้องการข้อสมมติว่าฟังก์ชันควอนไทล์ของ $z$ มีรูปแบบข้างต้น และต้องมีตัวแปรอธิบายที่ต่อเนื่องอย่างน้อย 1 ตัว ข้อมูลชุดนี้ไม่มีตัวแปรอธิบายที่ต่อเนื่องอย่างแท้จริง `age` ซึ่งวัดเป็นปีและมี 26 ค่าทำหน้าที่ดังกล่าวได้เพียงโดยประมาณ จึงควรตีความ standard error และผลการทดสอบด้วยความระมัดระวัง ความแปรปรวนของค่าเฉลี่ยจาก $m$ รอบคือ
+#
+# $$ V = D^{-1}\Big[\tfrac{1}{m}A + \big(1 - \tfrac{1}{m}\big)B\Big]D^{-1} $$
+#
+# กำหนดให้ $\hat Q_i = q + \exp(x_i'\bar\beta_q)$ เมทริกซ์ทั้ง 3 คำนวณได้ดังนี้
+#
+# $$ A = q(1-q)\sum_i x_i x_i', \qquad B = \sum_i s_i^2\, x_i x_i', \qquad D = \sum_i \exp(x_i'\bar\beta_q)\,\mathbf{1}\big[y_i \le \hat Q_i < y_i + 1\big]\, x_i x_i' $$
+#
+# พจน์ $s_i$ เท่ากับ $q$ ลบด้วยความน่าจะเป็นที่ $y_i + u$ มีค่าไม่เกิน $\hat Q_i$ เมื่อกำหนด $y_i$ ความน่าจะเป็นนี้เท่ากับ $\hat Q_i - y_i$ โดยจำกัดค่าให้อยู่ระหว่าง 0 ถึง 1 เมทริกซ์ $A$ จึงรวมความแปรผันจากค่าสุ่ม $u$ ไว้ด้วย ส่วนเมทริกซ์ $B$ เหลือเฉพาะความแปรผันจากข้อมูล สำหรับเมทริกซ์ $D$ สะท้อนความหนาแน่นของตัวแปรที่แปลงแล้ว ณ ควอนไทล์
+#
+# ### 10.3 คำสั่งที่ใช้
+#
+# | รายการ | Stata | Python |
+# |---|---|---|
+# | การถดถอยควอนไทล์ของข้อมูลนับ | `qcount docvis ..., q(0.50) rep(500)` | `count_qreg(yc, Xc, 0.50, JITTERS, seed)` |
+# | marginal effect | `qcount_mfx` | `count_margins(b, V, 0.50)` |
+#
+# บทเรียนใช้ 500 รอบ ส่วน notebook นี้ใช้ 200 รอบเพื่อให้เวลาคำนวณเหมาะสม
+#
+# ### 10.4 การอ่านผล
+#
+# ตารางสัมประสิทธิ์อยู่ในหน่วยของ $\ln[Q_q(z \mid x) - q]$ จึงควรอ่านขนาดของผลจาก marginal effect คอลัมน์ ME of Qz คือผลต่อควอนไทล์ของตัวแปรต่อเนื่อง $z$ ณ ค่าเฉลี่ยของตัวแปรอธิบาย คอลัมน์ ME of Qy คือการเปลี่ยนแปลงของควอนไทล์จำนวนครั้งเมื่อควอนไทล์ของ $z$ เปลี่ยนไปเท่ากับ marginal effect
+#
+# $$ \Delta \hat Q_q(y \mid \bar x) = \big\lceil \hat Q_q(z \mid \bar x) + \text{ME} - 1 \big\rceil - \big\lceil \hat Q_q(z \mid \bar x) - 1 \big\rceil $$
+#
+# คอลัมน์ ci low และ ci high คือช่วงความเชื่อมั่นร้อยละ 95 ของผลต่อควอนไทล์ของ $z$ ส่วนคอลัมน์ set low และ set high คือขอบเขตของเซตความเชื่อมั่นร้อยละ 95 ในหน่วยจำนวนครั้ง ซึ่งใช้สูตรเดียวกันกับขอบเขตล่างและบนของช่วงความเชื่อมั่นของ marginal effect สูตรนี้ให้ค่าตรงกับผลของ `qcount_mfx` ในสไลด์บรรยาย (ไฟล์ PDF) หน้า 23 แต่กำหนดให้ค่าเริ่มต้น $\hat Q_q(z \mid \bar x)$ คงที่ จึงไม่รวมความไม่แน่นอนของค่าเริ่มต้น และควรอ่านเป็นค่าโดยประมาณ สำหรับตัวแปรหุ่น บรรทัด Predicted count แสดงควอนไทล์จำนวนครั้งที่คำนวณแยกกันเมื่อตัวแปรนั้นเท่ากับ 0 และ 1 โดยให้ตัวแปรอื่นอยู่ที่ค่าเฉลี่ย
+#
+# เซลล์แรกแสดงผลของ jittering ต่อกราฟควอนไทล์ เฉพาะผู้ที่พบแพทย์น้อยกว่า 40 ครั้ง
 
-X_count = sm.add_constant(df_count[['private', 'totchr', 'age', 'female', 'white']])
-for q in [0.50, 0.75]:
-    model_qc = QuantReg(df_count['docvis_jitter'], X_count).fit(q=q)
-    print(f"\n  Quantile Count (jittered) at q={q}:")
-    for var in ['private', 'totchr', 'age', 'female', 'white']:
-        print(f"    {var}: {model_qc.params[var]:.4f}")
+# %%
+rng = np.random.default_rng(10101)
+jittered = yc + rng.random(len(yc))
+keep = yc < 40
+fig, axes = plt.subplots(1, 2, figsize=(10, 4), sharey=True)
+quantile_plot(axes[0], yc[keep], "Quantiles of docvis")
+axes[0].set_title("Count (docvis)")
+quantile_plot(axes[1], jittered[keep], "Quantiles of jittered docvis")
+axes[1].set_title("Jittered count (docvis + u)")
+plt.tight_layout()
+plt.show()
 
-# -----------------------------------------------------------------------
-# INTERPRETATION -- Jittered Quantile Count Regression:
-# These coefficients tell you how each covariate shifts the tau-th
-# conditional quantile of (jittered) doctor visits.
-#
-# Compare q=0.50 and q=0.75 coefficients:
-#   - If totchr has a larger coefficient at q=0.75 than q=0.50, chronic
-#     conditions generate even more doctor visits for those who already
-#     visit frequently -- a "rich get richer" effect in health care use.
-#   - If private insurance has a larger effect at q=0.75, insurance
-#     encourages high utilizers to visit even more (intensive-margin
-#     moral hazard concentrated among heavy users).
-#
-# Comparison with the Poisson/NB results:
-#   - Poisson/NB model the conditional MEAN, summarizing the entire
-#     distribution in a single coefficient per variable.
-#   - Jittered QR examines specific QUANTILES, revealing whether the
-#     effects are larger or smaller at different points of the
-#     distribution.
-#   - If QR coefficients are similar at q=0.50 and q=0.75, the
-#     conditional distribution shifts uniformly and the Poisson mean
-#     model captures the key variation.
-#   - If they differ, there are heterogeneous effects that Poisson
-#     averages over.
-# -----------------------------------------------------------------------
+# %% [markdown]
+# ภาพซ้ายเป็นขั้นบันได เนื่องจากบุคคลจำนวนมากมีจำนวนครั้งที่พบแพทย์เท่ากัน ควอนไทล์หลายตำแหน่งจึงมีค่าเดียวกัน ส่วนภาพขวาเป็นเส้นที่เพิ่มขึ้นอย่างต่อเนื่องหลังบวกค่าสุ่ม โดยรูปทรงโดยรวมไม่เปลี่ยนแปลงมาก คุณสมบัตินี้ทำให้สามารถใช้การถดถอยควอนไทล์กับ $z$ ได้
 
-print("\n" + "=" * 60)
-print("END OF CHAPTER 5")
-print("=" * 60)
+# %%
+JITTERS = 200
+
+
+def count_qreg(y, X, q, m, seed, zeta=1e-5):
+    """การถดถอยควอนไทล์ของข้อมูลนับ: เฉลี่ยค่าประมาณจาก jittering m รอบ คืนค่า (b, V)"""
+    rng = np.random.default_rng(seed)
+    ya, Xa = np.asarray(y, dtype=float), np.asarray(X, dtype=float)
+    fits = np.empty((m, Xa.shape[1]))
+    for r in range(m):
+        z = ya + rng.random(len(ya))
+        t = np.log(np.where(z > q, z - q, zeta))
+        fits[r] = fast_qreg(t, Xa, q)
+    b = fits.mean(axis=0)
+    index = np.exp(Xa @ b)
+    qz = q + index
+    score = q - np.clip(qz - ya, 0, 1)
+    A = q * (1 - q) * Xa.T @ Xa
+    B = (Xa.T * score**2) @ Xa
+    D = (Xa.T * (index * ((ya <= qz) & (qz < ya + 1)))) @ Xa
+    D_inv = np.linalg.inv(D)
+    return b, D_inv @ (A / m + (1 - 1 / m) * B) @ D_inv
+
+
+def count_margins(b, V, q):
+    """marginal effect ที่ค่าเฉลี่ยของตัวแปรอธิบาย พร้อม standard error แบบ delta method"""
+    xbar = Xc.mean().to_numpy()
+    level = np.exp(xbar @ b)
+
+    def count_change(effect):
+        # ผลต่างของควอนไทล์จำนวนครั้งเมื่อ Qz เปลี่ยนไปเท่ากับ effect
+        return int(np.ceil(q + level + effect - 1) - np.ceil(q + level - 1))
+
+    rows = []
+    for j, var in enumerate(cnames):
+        if var == "const":
+            continue
+        if var in ("totchr", "age"):
+            effect = b[j] * level
+            gradient = level * (np.eye(len(b))[j] + b[j] * xbar)
+        else:
+            x0, x1 = xbar.copy(), xbar.copy()
+            x0[j], x1[j] = 0, 1
+            effect = np.exp(x1 @ b) - np.exp(x0 @ b)
+            gradient = x1 * np.exp(x1 @ b) - x0 * np.exp(x0 @ b)
+        se = np.sqrt(gradient @ V @ gradient)
+        low, high = effect - 1.96 * se, effect + 1.96 * se
+        rows.append([var, effect, se, effect / se, 2 * stats.norm.sf(abs(effect / se)), low, high,
+                     count_change(effect), count_change(low), count_change(high)])
+    cols = ["variable", "ME of Qz", "se", "z", "p", "ci low", "ci high", "ME of Qy", "set low", "set high"]
+    table = pd.DataFrame(rows, columns=cols).set_index("variable")
+    qz_se = level * np.sqrt(xbar @ V @ xbar)
+    return table, q + level, qz_se, int(np.ceil(q + level - 1))
+
+
+me_q = {}
+for q in (0.50, 0.75):
+    b, V = count_qreg(yc, Xc, q, JITTERS, seed=10101)
+    se = np.sqrt(np.diag(V))
+    coef_table = pd.DataFrame({"coef": b, "se": se, "z": b / se, "p": 2 * stats.norm.sf(np.abs(b / se))}, index=cnames)
+    coef_table["ci low"], coef_table["ci high"] = b - 1.96 * se, b + 1.96 * se
+    me_q[q], qz, qz_se, qy = count_margins(b, V, q)
+    print(f"Quantile count regression, q = {q:.2f} ({JITTERS} jittered samples)")
+    print(coef_table.round(4).to_string())
+    print(f"\nAt the means: Qz = {qz:.3f} (se {qz_se:.3f}), Qy = {qy}")
+    print(me_q[q].round(4).to_string())
+    print("Predicted count Qy when the dummy equals 0 and 1, other variables at the means")
+    for var in ("private", "female", "white"):
+        pair = []
+        for value in (0, 1):
+            x_at = Xc.mean()
+            x_at[var] = value
+            pair.append(int(np.ceil(q + np.exp(x_at.to_numpy() @ b) - 1)))
+        print(f"  {var}: {pair[0]} and {pair[1]}")
+    print()
+
+compare = pd.DataFrame({"NegBin mean": me_nb["dy/dx"], "QCR q = 0.50": me_q[0.50]["ME of Qz"], "QCR q = 0.75": me_q[0.75]["ME of Qz"]})
+print("Marginal effects at the means: conditional mean and conditional quantiles")
+print(compare.round(3).to_string())
+
+# %% [markdown]
+# ### 10.5 การตีความ
+#
+# ที่มัธยฐาน สัมประสิทธิ์ของ `private` มีค่าประมาณ 0.20 และ marginal effect มีค่าประมาณ 0.93 ครั้ง ที่ควอนไทล์ 0.75 marginal effect เพิ่มเป็นประมาณ 1.2 ครั้ง ค่าทั้ง 2 มีนัยสำคัญที่ระดับร้อยละ 1 สำหรับ `totchr` marginal effect เพิ่มจากประมาณ 1.6 ครั้งที่มัธยฐานเป็นประมาณ 2.3 ครั้งที่ควอนไทล์ 0.75 สำหรับตัวแปรทั้ง 2 ตัว ค่าจาก negative binomial ซึ่งวัดผลต่อค่าเฉลี่ยอยู่ระหว่างค่าที่มัธยฐานกับค่าที่ควอนไทล์ 0.75 marginal effect ของ `totchr` ทุกค่าเป็นอัตราการเปลี่ยนแปลง ณ ค่าเฉลี่ยของตัวแปรอธิบาย มิใช่ผลของการเพิ่มขึ้นเต็ม 1 โรค ทั้งนี้ เซลล์ข้างต้นไม่ได้ทดสอบความแตกต่างของผลข้ามควอนไทล์ โดยเฉพาะ `private` ซึ่งผลต่างของค่าประมาณมีขนาดเล็กเมื่อเทียบกับ standard error จึงยังสรุปไม่ได้ว่าผลที่ควอนไทล์ทั้ง 2 ตำแหน่งต่างกัน
+#
+# สำหรับตัวแปรอื่น `age` มี marginal effect ประมาณ 0.04 ครั้งต่ออายุ 1 ปีที่มัธยฐาน ซึ่งมีนัยสำคัญที่ระดับร้อยละ 5 แต่ไม่มีนัยสำคัญที่ควอนไทล์ 0.75 ส่วน `female` และ `white` ไม่มีนัยสำคัญที่ระดับร้อยละ 10 ทั้ง 2 ควอนไทล์
+#
+# ผลลัพธ์ของ Stata ในสไลด์บรรยาย (ไฟล์ PDF) หน้า 23 ซึ่งใช้ 500 รอบให้ marginal effect ของ `private` เท่ากับ 0.926 ที่มัธยฐาน และ 1.231 ที่ควอนไทล์ 0.75 ส่วนของ `totchr` เท่ากับ 1.579 และ 2.325 ค่าจากเซลล์ข้างต้นใกล้เคียงกับค่าเหล่านี้ ความต่างที่เหลือของค่าประมาณและ standard error อาจเกิดจากการสุ่มและวิธีคำนวณที่ต่างกัน เช่น วิธีประมาณความหนาแน่นใน $D$
+#
+# เมื่อแปลงกลับเป็นจำนวนครั้ง มัธยฐานของบุคคลที่มีลักษณะเฉลี่ยเท่ากับ 5 ครั้ง และควอนไทล์ที่ 0.75 เท่ากับ 9 ครั้ง ผลของตัวแปรต่อจำนวนครั้งเป็นจำนวนเต็ม จึงอาจเท่ากับศูนย์แม้ผลต่อ $Q_q(z \mid x)$ มีนัยสำคัญ ดังเช่น `private` ที่มัธยฐาน ซึ่งมีเซตความเชื่อมั่นตั้งแต่ 0 ถึง 1 ครั้ง ค่าศูนย์นี้เกิดจากการบวก marginal effect เข้ากับควอนไทล์ของบุคคลที่มีลักษณะเฉลี่ย เมื่อคำนวณแยกตามสถานะประกัน มัธยฐานเท่ากับ 4 ครั้งสำหรับผู้ที่ไม่มีประกันเอกชน และ 5 ครั้งสำหรับผู้ที่มีประกันเอกชน จึงไม่ควรสรุปจากค่าศูนย์ว่าประกันเอกชนไม่สัมพันธ์กับจำนวนครั้ง เนื่องจาก $\hat Q_q(y \mid x)$ เปลี่ยนเป็นขั้น ผลในหน่วยจำนวนครั้งจึงขึ้นกับตำแหน่งเริ่มต้นของ $\hat Q_q(z \mid x)$ และอาจแตกต่างไปสำหรับบุคคลที่มีลักษณะอื่น
+#
+# ### 10.6 ข้อจำกัดและข้อควรระวัง
+#
+# marginal effect ของ `private` และ `totchr` ที่ควอนไทล์ 0.75 สูงกว่าที่มัธยฐาน เนื่องจากแบบจำลองอยู่ในรูป exponential และระดับของควอนไทล์สูงกว่า มิใช่เพราะผลเชิงสัดส่วนสูงกว่า ดังจะเห็นได้จากสัมประสิทธิ์ของ `private` และ `totchr` ที่ควอนไทล์ 0.75 ต่ำกว่าที่มัธยฐาน จึงควรระบุทุกครั้งว่ากำลังเปรียบเทียบผลเชิงสัดส่วนหรือผลในหน่วยจำนวนครั้ง นอกจากนี้ การถดถอยควอนไทล์เชิงเส้นกับ $z$ โดยไม่แปลงค่าเป็นคนละแบบจำลอง และอาจให้ค่าพยากรณ์ที่ต่ำกว่า $q$ ซึ่งเป็นไปไม่ได้ ข้อควรระวังอีกประการหนึ่งคือ ความแตกต่างของผลข้ามควอนไทล์อธิบายการแจกแจงแบบมีเงื่อนไข มิใช่ผลที่แตกต่างกันของบุคคลแต่ละคน
+
+# %% [markdown]
+# ## สรุปท้ายบท
+#
+# การถดถอยควอนไทล์อธิบายความสัมพันธ์ที่ตำแหน่งต่าง ๆ ของการแจกแจงแบบมีเงื่อนไข จึงให้ข้อมูลที่ OLS ไม่แสดง ข้อมูล MEPS ชี้ว่า ควอนไทล์แบบมีเงื่อนไขของรายจ่ายของผู้ที่มีประกันเสริมสูงกว่าของผู้ที่ไม่มีอยู่ร้อยละ 47.1 ที่ควอนไทล์ 0.25 และร้อยละ 16.1 ที่ควอนไทล์ 0.75 การทดสอบด้วย paired bootstrap ปฏิเสธความเท่ากันของสัมประสิทธิ์นี้ข้ามควอนไทล์
+#
+# ข้อมูลจำลองแสดงกลไกหนึ่งที่ทำให้เกิดผลลักษณะนี้ได้ กล่าวคือ สัมประสิทธิ์เปลี่ยนไปตามควอนไทล์เมื่อตัวแปรอธิบายกระทบความแปรปรวนของตัวแปรตาม สำหรับข้อมูลนับ วิธีของ Machado and Santos Silva (2005) ใช้ jittering ร่วมกับการแปลง log เพื่อให้ประมาณควอนไทล์ได้ ค่าประมาณของ marginal effect ในหน่วยจำนวนครั้ง ทั้งของประกันเอกชนและโรคเรื้อรัง ที่ควอนไทล์ 0.75 สูงกว่าที่มัธยฐาน แต่บทนี้ไม่ได้ทดสอบความแตกต่างดังกล่าว
+#
+# การรายงานผลควรระบุควอนไทล์ หน่วยของผล และวิธีคำนวณ standard error ให้ชัดเจน การเปรียบเทียบข้ามควอนไทล์ต้องใช้การทดสอบที่คำนึงถึงความแปรปรวนร่วม และการสรุปเชิงสาเหตุต้องมีข้อสมมติว่า การได้รับประกันเป็นอิสระจากปัจจัยที่ไม่ได้สังเกต เมื่อกำหนดตัวแปรควบคุมให้คงที่
+
+# %% [markdown]
+# ## แบบฝึกหัดท้ายบท
+#
+# 1. ให้คำนวณตัวคูณและผลของ `suppins` ในหน่วยดอลลาร์ที่ควอนไทล์ 0.25 และ 0.75 ด้วยผลต่างแบบไม่ต่อเนื่อง แล้วเปรียบเทียบกับผลที่มัธยฐาน พร้อมอธิบายว่าเหตุใดลำดับของผลในหน่วยดอลลาร์อาจต่างจากลำดับของสัมประสิทธิ์
+# 2. ให้ทดสอบความเท่ากันของสัมประสิทธิ์ `totchr` ที่ควอนไทล์ 0.10 และ 0.90 ด้วย `boot_qreg` และ `equality_test` แล้วเปรียบเทียบผลเมื่อใช้ 20 รอบกับ 400 รอบ
+# 3. ให้เปลี่ยน DGP ในหัวข้อที่ 8 เป็น $u = \varepsilon$ แล้วประมาณค่าอีกครั้ง พร้อมอธิบายการเปลี่ยนแปลงของสัมประสิทธิ์ $x_2$ ข้ามควอนไทล์โดยใช้สมการของควอนไทล์แบบมีเงื่อนไข
+# 4. ให้ประมาณการถดถอยควอนไทล์ของข้อมูลนับที่ควอนไทล์ 0.90 แล้วเปรียบเทียบทั้งสัมประสิทธิ์และ marginal effect ของ `private` และ `totchr` กับผลที่มัธยฐาน
+# 5. ให้ประมาณ `count_qreg` ที่มัธยฐานด้วย 1 รอบและ 200 รอบ โดยใช้ seed อย่างน้อย 5 ค่า แล้วอธิบายบทบาทของจำนวนรอบต่อความคลาดเคลื่อนของค่าประมาณ
+
+# %% [markdown]
+# ## เอกสารอ้างอิง
+#
+# Angrist, J. D., & Pischke, J.-S. (2009). *Mostly harmless econometrics: An empiricist's companion*. Princeton University Press.
+#
+# Cameron, A. C., & Trivedi, P. K. (2009). *Microeconometrics using Stata*. Stata Press.
+#
+# Machado, J. A. F., & Santos Silva, J. M. C. (2005). Quantiles for counts. *Journal of the American Statistical Association, 100*(472), 1226–1237. https://doi.org/10.1198/016214505000000330
