@@ -783,9 +783,11 @@ rows = []
 for z in Z + PLACEBO:
     d = df.dropna(subset=[z])
     a = rd_row(rdrobust(d[z], d[X], c=C))
-    b = rd_row(rdrobust(d[z], d[X], c=C, h=9, kernel="uni", vce="hc0"))
-    rows.append([z, a["coef"], a["se"], a["p_robust"], a["h_left"], b["coef"], b["se"], b["p_robust"]])
-balance = pd.DataFrame(rows, columns=["variable", "coef", "se", "p_robust", "h_mse", "coef_h9", "se_h9", "p_robust_h9"])
+    # ที่ h = 9 ใช้วิธีประมาณความแปรปรวนตาม do-file: nearest neighbor สำหรับตัวแปรก่อนการแทรกแซง และ HC0 สำหรับ placebo outcome
+    vce_h9 = "hc0" if z in PLACEBO else "nn"
+    b = rd_row(rdrobust(d[z], d[X], c=C, h=9, kernel="uni", vce=vce_h9))
+    rows.append([z, a["coef"], a["se"], a["p_robust"], a["h_left"], vce_h9, b["coef"], b["se"], b["p_robust"]])
+balance = pd.DataFrame(rows, columns=["variable", "coef", "se", "p_robust", "h_mse", "vce_h9", "coef_h9", "se_h9", "p_robust_h9"])
 print("RD estimates for pre-treatment covariates and placebo outcomes")
 print(balance.round(3).to_string(index=False))
 print(f"\nSmallest robust p-value, MSE bandwidth: {balance['p_robust'].min():.3f}")
@@ -804,9 +806,9 @@ plt.tight_layout()
 plt.show()
 
 # %% [markdown]
-# คอลัมน์ `coef` และ `p_robust` ใช้ bandwidth ที่เลือกด้วยเกณฑ์ MSE ของแต่ละตัวแปร ส่วนคอลัมน์ที่ลงท้ายด้วย `h9` ใช้ uniform kernel, $h = 9$ และ HC0 ทั้งนี้ วิธี nearest neighbor เป็นค่าเริ่มต้นของคำสั่ง `rdrobust` และเป็นวิธีที่ do-file ใช้กับตัวแปร `census1960_pop` ซึ่งเป็นตัวแปรก่อนการแทรกแซงเพียงตัวเดียวที่ do-file นำมาประมาณค่า ส่วน placebo outcome นั้น do-file กำหนดให้ใช้ HC0 ด้วยเหตุนี้ ค่า standard error และ p-value ของ `census1960_pop` ใน do-file จึงต่างจากคอลัมน์ที่ลงท้ายด้วย `h9` เล็กน้อย แม้ค่าประมาณจะเท่ากัน ตัวแปรทั้ง 11 ตัวมี p-value แบบ robust ตั้งแต่ 0.33 ขึ้นไป จึงไม่พบหลักฐานของความไม่ต่อเนื่องในตัวแปรก่อนการแทรกแซงหรือ placebo outcome
+# คอลัมน์ `coef` และ `p_robust` ใช้ bandwidth ที่เลือกด้วยเกณฑ์ MSE ของแต่ละตัวแปร ส่วนคอลัมน์ที่ลงท้ายด้วย `h9` ใช้ uniform kernel และ $h = 9$ โดยคอลัมน์ `vce_h9` ระบุวิธีประมาณความแปรปรวนของแต่ละแถว ซึ่งกำหนดตาม do-file กล่าวคือ ตัวแปรก่อนการแทรกแซงใช้วิธี nearest neighbor ซึ่งเป็นค่าเริ่มต้นของคำสั่ง `rdrobust` ส่วน placebo outcome ใช้ HC0 ทั้งนี้ do-file ใช้ตัวแปรในกลุ่มนี้เป็นตัวแปรตามของคำสั่ง `rdrobust` เพียง 2 ตัว คือ `census1960_pop` และ `mort_age25plus_related_postHS` ส่วน notebook นี้ใช้ข้อกำหนดเดียวกันกับตัวแปรก่อนการแทรกแซงอีก 8 ตัวและ placebo outcome อีก 1 ตัว ค่าในคอลัมน์ที่ลงท้ายด้วย `h9` ของ `census1960_pop`, `census1960_pcturban` และ `census1960_pctblack` ตรงกับตารางในสไลด์ HTML ของบทเมื่อใช้แพ็กเกจ `rdrobust` รุ่น 2.1.4 ส่วนรุ่น 2.0.0 ให้ standard error ต่างออกไปเล็กน้อย ตัวแปรทั้ง 11 ตัวมี p-value แบบ robust ตั้งแต่ 0.34 ขึ้นไป จึงไม่พบหลักฐานของความไม่ต่อเนื่องในตัวแปรก่อนการแทรกแซงหรือ placebo outcome
 #
-# ค่าประมาณที่ $h = 9$ ของอัตราการตายของผู้มีอายุ 25 ปีขึ้นไปจากสาเหตุที่เกี่ยวข้องเท่ากับ 2.204 และจากการบาดเจ็บเท่ากับ 5.697 ค่าประมาณทั้ง 2 ตรงกับ Table III ของ Ludwig and Miller (2007) ส่วน standard error เท่ากับ 5.624 และ 5.426 ขณะที่บทความรายงาน 5.719 และ 6.527 นอกจากนี้ standard error ของตัวแปรหลายตัวมีขนาดใหญ่เมื่อเทียบกับค่าประมาณ เช่น ค่าประมาณของจำนวนประชากรมีค่าราว 2,970 คน แต่ standard error มีค่าราว 3,540 คน ข้อมูลจึงไม่สามารถปฏิเสธความแตกต่างขนาดปานกลางได้เช่นกัน การทดสอบหลายตัวแปรพร้อมกันยังมีโอกาสพบ p-value ต่ำโดยบังเอิญ จึงควรพิจารณาผลทั้งชุดประกอบกัน
+# ค่าประมาณที่ $h = 9$ ของอัตราการตายของผู้มีอายุ 25 ปีขึ้นไปจากสาเหตุที่เกี่ยวข้องเท่ากับ 2.204 และจากการบาดเจ็บเท่ากับ 5.697 ค่าประมาณทั้ง 2 ตรงกับ Table III ของ Ludwig and Miller (2007) ส่วน standard error เท่ากับ 5.624 และ 5.426 ขณะที่บทความรายงาน 5.719 และ 6.527 นอกจากนี้ standard error ของตัวแปรหลายตัวมีขนาดใหญ่เมื่อเทียบกับค่าประมาณ เช่น ที่ bandwidth ที่เลือกด้วยเกณฑ์ MSE ค่าประมาณของจำนวนประชากรมีค่าราว 2,970 คน แต่ standard error มีค่าราว 3,540 คน ข้อมูลจึงไม่สามารถปฏิเสธความแตกต่างขนาดปานกลางได้เช่นกัน การทดสอบหลายตัวแปรพร้อมกันยังมีโอกาสพบ p-value ต่ำโดยบังเอิญ จึงควรพิจารณาผลทั้งชุดประกอบกัน
 #
 # กราฟทั้ง 3 ภาพให้ผลในทิศทางเดียวกับตาราง เส้นของอัตราการตายของเด็กลดลงที่จุดตัด ส่วนเส้นของจำนวนประชากรและเส้นของอัตราการตายของผู้มีอายุ 25 ปีขึ้นไปมีระดับใกล้เคียงกันทั้ง 2 ฝั่ง ทั้งนี้ กราฟใช้พหุนามอันดับที่ 4 กับข้อมูลทั้งฝั่ง จึงใช้ประกอบการพิจารณาเท่านั้น
 
